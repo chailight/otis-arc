@@ -1,9 +1,23 @@
 
-# otis v2.3
+# otis-arc
 
 ![pixelcat](assets/pixelotis.png)
 
-stereo "tape" delay/looper thing for norns
+stereo "tape" delay/looper thing for norns, with [arc](#arc) support.
+
+otis-arc is a fork of [otis](https://github.com/justmat/otis) v2.3 by @justmat. it adds arc control and leaves everything else as in otis.
+
+## install
+
+from the norns command line (`ssh we@norns.local`):
+
+```
+git clone https://github.com/chailight/otis-arc.git ~/dust/code/otis-arc
+```
+
+then load **otis-arc** from the script menu. to update, run `git pull` in `~/dust/code/otis-arc`.
+
+_nb: saved psets are stored per script folder, so psets from otis (`~/dust/data/otis`) don't appear in otis-arc. copy them to `~/dust/data/otis-arc` and rename `otis-*.pset` to `otis-arc-*.pset` to keep them._
 
 join the conversation at - https://llllllll.co/t/22149
 
@@ -108,7 +122,7 @@ holding the grid alt button and pressing in the lfo section will "un-patch" the 
 speed scales are collections of 6 speeds that are playable via the grid. adding your own "tunings" is easy.
 
 * connect norns to wifi and launch maiden
-* open the ``dust/code/otis/lib`` folder
+* open the ``dust/code/otis-arc/lib`` folder
 * open the file named ``spds.lua``
 
 ![spds](assets/spds.png)

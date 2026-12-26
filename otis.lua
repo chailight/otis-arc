@@ -1,5 +1,5 @@
 --
---          otis
+--        otis-arc
 --      stereo tape     _
 --        delay/         | \
 --          looper        | |
@@ -78,8 +78,11 @@
 --
 -- ----------
 --
+-- otis-arc: otis with arc
+-- support, based on otis
 -- v2.3 by @justmat
 --
+-- https://github.com/chailight/otis-arc
 -- https://llllllll.co/t/22149
 
 

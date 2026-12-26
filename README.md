@@ -65,6 +65,26 @@ _nb: on all pages, alt + enc 1 toggles between fine and coarse parameter adjustm
 
 ---
 
+# arc
+
+the arc follows the page selected with enc 1. rings 1 & 2 control the left loop, rings 3 & 4 the right loop.
+
+| page | ring 1 | ring 2 | ring 3 | ring 4 |
+|---|---|---|---|---|
+| _mix_ | vol L | pan L | vol R | pan R |
+| _play_ | tape speed L | feedback L | tape speed R | feedback R |
+| _edit_ | loop start L | loop end L | loop start R | loop end R |
+
+* on the _edit_ page, loop points are fine by default (~2 secs per turn). spin a ring fast to move further.
+* hold the **arc key** for coarse adjustments on any page.
+* hold the **grid alt** button and turn ring 1 or 3 on the _edit_ page to slide the L/R loop around the buffer, keeping its length.
+
+_nb: on the mix and play pages the arc follows the fine/coarse setting (alt + enc 1)._
+_nb: speed rings respect the speed controls setting (free or quantized). if an lfo is patched to speed, the ring adjusts that lfo's offset, as enc 2/3 do on the play page._
+_nb: volume can't be changed while a loop is muted, as with enc 2/3._
+
+---
+
 # lfo's
 
 while holding an **lfo on** button you can edit lfo parameters with the norns encoders and keys:

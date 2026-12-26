@@ -1,0 +1,347 @@
+-- test harness for otis arc support
+-- stubs the norns APIs the script uses, then drives the arc callbacks.
+-- param/controlspec behaviour follows norns' Control param as understood:
+--   raw is stored normalised (0-1), get() maps + rounds to step,
+--   delta adds d * quantum to raw, set() unmaps and only bangs on change.
+
+-- run from anywhere: lua test/test_arc.lua  (or pass the otis folder as arg 1)
+local SCRIPT_DIR = arg[1] or ((arg[0]:match("^(.*)/[^/]*$") or ".") .. "/..")
+
+---------------------------------------------------------------- fake clock
+local now = 1000
+local function advance(dt) now = now + dt end
+
+---------------------------------------------------------------- util
+util = {}
+function util.clamp(x, lo, hi) return math.min(math.max(x, lo), hi) end
+function util.round(x, q)
+  q = q or 1
+  if q == 0 then return x end
+  return math.floor(x / q + 0.5) * q
+end
+function util.linlin(slo, shi, dlo, dhi, f)
+  if f <= slo then return dlo end
+  if f >= shi then return dhi end
+  return (f - slo) / (shi - slo) * (dhi - dlo) + dlo
+end
+function util.time() return now end
+
+---------------------------------------------------------------- controlspec
+controlspec = {}
+local CS = {}
+CS.__index = CS
+function controlspec.new(minval, maxval, warp, step, default, units, quantum)
+  return setmetatable({minval = minval, maxval = maxval, warp = warp,
+    step = step or 0, default = default or minval, quantum = quantum or 0.01}, CS)
+end
+function CS:map(r)
+  local v
+  if self.warp == "exp" then
+    v = self.minval * math.exp(math.log(self.maxval / self.minval) * r)
+  else
+    v = self.minval + r * (self.maxval - self.minval)
+  end
+  return util.clamp(util.round(v, self.step), self.minval, self.maxval)
+end
+function CS:unmap(v)
+  v = util.clamp(v, self.minval, self.maxval)
+  if self.warp == "exp" then
+    return math.log(v / self.minval) / math.log(self.maxval / self.minval)
+  end
+  return (v - self.minval) / (self.maxval - self.minval)
+end
+
+---------------------------------------------------------------- params
+local P = {list = {}, by_id = {}}
+params = P
+local function add(p) table.insert(P.list, p); P.by_id[p.id] = p; return p end
+function P:add_separator() end
+function P:hide() end
+function P:show() end
+_menu = {rebuild_params = function() end}
+function P:add_group() end
+function P:add_control(id, name, cs)
+  add({id = id, kind = "control", cs = cs, raw = cs:unmap(cs.default)})
+end
+function P:add_option(id, name, options, default)
+  add({id = id, kind = "number", min = 1, max = #options, value = default or 1})
+end
+function P:add_number(id, name, min, max, default)
+  add({id = id, kind = "number", min = min, max = max, value = default})
+end
+function P:add_file(id) add({id = id, kind = "file", value = "-"}) end
+function P:add_trigger(id) add({id = id, kind = "trigger"}) end
+function P:add(t)
+  if t.type == "option" then
+    P:add_option(t.id, t.name, t.options, t.default)
+    P.by_id[t.id].action = t.action
+  end
+end
+function P:set_action(id, f) P.by_id[id].action = f end
+local function bang(p)
+  if p.action then p.action(P:get(p.id)) end
+end
+function P:get(id)
+  local p = assert(P.by_id[id], "no param " .. tostring(id))
+  if p.kind == "control" then return p.cs:map(p.raw) end
+  return p.value
+end
+local function set_raw(p, r)
+  r = util.clamp(r, 0, 1)
+  if p.raw ~= r then p.raw = r; bang(p) end
+end
+function P:set(id, v)
+  local p = assert(P.by_id[id], "no param " .. tostring(id))
+  if p.kind == "control" then
+    set_raw(p, p.cs:unmap(v))
+  else
+    v = util.clamp(v, p.min or v, p.max or v)
+    if p.value ~= v then p.value = v; bang(p) end
+  end
+end
+function P:delta(id, d)
+  local p = assert(P.by_id[id], "no param " .. tostring(id))
+  if p.kind == "control" then
+    set_raw(p, p.raw + d * p.cs.quantum)
+  else
+    P:set(id, p.value + d)
+  end
+end
+function P:bang() for _, p in ipairs(P.list) do if p.kind ~= "trigger" then bang(p) end end end
+
+---------------------------------------------------------------- hardware / system stubs
+local noop = function() end
+local function sink() return setmetatable({}, {__index = function() return noop end}) end
+softcut = sink()
+audio = sink()
+engine = sink()
+screen = sink()
+os.execute = noop
+clock = {run = noop, sleep = noop}
+poll = {set = function() return {start = noop} end}
+metro = {init = function() return {start = noop, stop = noop} end, free_all = noop}
+midi = {connect = function() return {} end, to_msg = function() return {} end}
+local G = {led = noop, all = noop, refresh = noop}
+grid = {connect = function() return G end}
+
+-- arc stub records leds of the last frame
+local leds, frame = {}, {}
+local A = {}
+function A:all(v) frame = {{}, {}, {}, {}} end
+function A:led(ring, x, v)
+  assert(x >= 1 and x <= 64, "led index out of range: ring " .. ring .. " x " .. tostring(x))
+  assert(v >= 0 and v <= 15, "led level out of range: " .. tostring(v))
+  frame[ring][x] = v
+end
+function A:refresh() leds = frame end
+arc = {connect = function() return A end}
+
+function include(path) return dofile(SCRIPT_DIR .. "/" .. path .. ".lua") end
+
+---------------------------------------------------------------- load script
+dofile(SCRIPT_DIR .. "/otis.lua")
+init()
+
+---------------------------------------------------------------- test helpers
+local pass, fail = 0, 0
+local function check(name, cond, detail)
+  if cond then pass = pass + 1; print("  pass  " .. name)
+  else fail = fail + 1; print("  FAIL  " .. name .. (detail and ("  (" .. detail .. ")") or "")) end
+end
+local function near(a, b, eps) return math.abs(a - b) <= (eps or 1e-6) end
+local function gp(id) return params:get(id) end
+local function turn(ring, d, count, dt)
+  -- send count deltas of d to a ring, dt seconds apart
+  for _ = 1, count do advance(dt or 0.2); A.delta(ring, d) end
+end
+local function goto_page(p)
+  -- enc 1 navigation, from any page
+  enc(1, -5); enc(1, p - 1)
+end
+local function reset_loops()
+  -- start to 0 first so the end isn't clamped by an old start
+  for i = 1, 2 do
+    params:set(i .. "loop_start", 0)
+    params:set(i .. "loop_end", 10)
+    params:set(i .. "loop_start", 5)
+  end
+end
+
+---------------------------------------------------------------- tests
+print("page routing")
+goto_page(1)
+local v1, p1, v2, p2 = gp("1vol"), gp("1pan"), gp("2vol"), gp("2pan")
+turn(1, -100, 1); turn(2, 100, 1); turn(3, -100, 1); turn(4, -100, 1)
+check("mix ring1 -> 1vol", gp("1vol") < v1, gp("1vol"))
+check("mix ring2 -> 1pan", gp("1pan") > p1, gp("1pan"))
+check("mix ring3 -> 2vol", gp("2vol") < v2, gp("2vol"))
+check("mix ring4 -> 2pan", gp("2pan") < p2, gp("2pan"))
+check("mix doesn't touch speed/feedback", near(gp("1speed"), 1) and near(gp("1feedback"), 0.75))
+
+goto_page(2)
+local s1, f1, s2, f2 = gp("1speed"), gp("1feedback"), gp("2speed"), gp("2feedback")
+turn(1, 100, 1); turn(2, -100, 1); turn(3, -100, 1); turn(4, 100, 1)
+check("play ring1 -> 1speed", gp("1speed") > s1, gp("1speed"))
+check("play ring2 -> 1feedback", gp("1feedback") < f1, gp("1feedback"))
+check("play ring3 -> 2speed", gp("2speed") < s2, gp("2speed"))
+check("play ring4 -> 2feedback", gp("2feedback") > f2, gp("2feedback"))
+
+goto_page(3)
+reset_loops()
+turn(1, 50, 1); turn(2, 50, 1); turn(3, -50, 1); turn(4, -50, 1)
+check("edit ring1 -> 1loop_start", gp("1loop_start") > 5, gp("1loop_start"))
+check("edit ring2 -> 1loop_end", gp("1loop_end") > 10, gp("1loop_end"))
+check("edit ring3 -> 2loop_start", gp("2loop_start") < 5, gp("2loop_start"))
+check("edit ring4 -> 2loop_end", gp("2loop_end") < 10, gp("2loop_end"))
+
+print("loop points: fine by default, no snap back")
+reset_loops()
+turn(1, 1, 50, 0.2)  -- slow: 0.002 s per delta
+check("50 slow deltas = +0.10 s", near(gp("1loop_start"), 5.10, 1e-6), gp("1loop_start"))
+turn(1, -1, 50, 0.2)
+check("and back again = 5.00 s", near(gp("1loop_start"), 5.00, 1e-6), gp("1loop_start"))
+turn(2, 1, 4, 0.2)
+check("4 slow deltas (0.008 s) don't move yet", near(gp("1loop_end"), 10, 1e-6), gp("1loop_end"))
+turn(2, 1, 1, 0.2)
+check("5th delta moves one 0.01 s step", near(gp("1loop_end"), 10.01, 1e-6), gp("1loop_end"))
+-- global fine/coarse should not change edit page arc resolution
+key(1, 1); enc(1, -1); key(1, 0)  -- set coarse
+reset_loops()
+turn(1, 1, 50, 0.2)
+check("edit page ignores global coarse setting", near(gp("1loop_start"), 5.10, 1e-6), gp("1loop_start"))
+
+print("loop points: acceleration")
+reset_loops()
+turn(2, 1, 1000, 0.2)  -- one slow revolution
+local slow = gp("1loop_end") - 10
+reset_loops()
+turn(2, 5, 200, 0.002) -- one fast revolution, 2500 deltas/sec
+local fast = gp("1loop_end") - 10
+check("slow revolution ~2 s", near(slow, 2.0, 0.02), slow)
+check("fast revolution moves much further", fast > slow * 10, fast)
+check("fast revolution capped near 20x fine (~40 s)", fast <= 40.0 + 0.01, fast)
+
+print("arc key = coarse")
+reset_loops()
+A.key(1, 1)
+turn(1, 1, 50, 0.2)
+check("held: 50 deltas = +1.00 s", near(gp("1loop_start"), 6.00, 1e-6), gp("1loop_start"))
+A.key(1, 0)
+turn(1, 1, 50, 0.2)
+check("released: back to fine (+0.10 s)", near(gp("1loop_start"), 6.10, 1e-6), gp("1loop_start"))
+check("arc key doesn't change page", (function()
+  local before = gp("1loop_end"); A.key(1, 1); A.key(1, 0); turn(2, 1, 5, 0.2)
+  return near(gp("1loop_end"), before + 0.01, 1e-6) end)())
+
+print("loop limits")
+params:set("1loop_start", 59); params:set("1loop_end", 60)
+turn(2, 1, 100, 0.2)
+check("loop end stops at 60", near(gp("1loop_end"), 60), gp("1loop_end"))
+turn(2, -1, 5, 0.2)
+check("no build-up at limit: 5 deltas back = -0.01 s", near(gp("1loop_end"), 59.99, 1e-6), gp("1loop_end"))
+
+print("grid alt slide")
+reset_loops()
+G.key(1, 8, 1)  -- hold grid alt
+turn(1, 1, 500, 0.2)  -- +1.00 s
+check("slide moves start", near(gp("1loop_start"), 6.00, 1e-6), gp("1loop_start"))
+check("slide keeps length", near(gp("1loop_end") - gp("1loop_start"), 5.00, 1e-6), gp("1loop_end") - gp("1loop_start"))
+A.key(1, 1)
+turn(1, 1, 5000, 0.2)  -- far past the end of the buffer
+A.key(1, 0)
+check("slide stops at 60 s", near(gp("1loop_end"), 60, 1e-6), gp("1loop_end"))
+check("length kept at 60 s limit", near(gp("1loop_end") - gp("1loop_start"), 5.00, 1e-6), gp("1loop_end") - gp("1loop_start"))
+A.key(1, 1)
+turn(1, -1, 5000, 0.2)
+A.key(1, 0)
+turn(1, -1, 3, 0.2)
+A.key(1, 0); turn(1, 1, 5, 0.2); A.key(1, 1); turn(1, -1, 5000, 0.2); A.key(1, 0)
+check("slide stops at 0 s", near(gp("1loop_start"), 0, 1e-6), gp("1loop_start"))
+check("length kept at 0 s limit", near(gp("1loop_end") - gp("1loop_start"), 5.00, 1e-6), gp("1loop_end") - gp("1loop_start"))
+turn(1, -1, 4, 0.2)  -- leftover at the 0 s limit
+turn(1, 1, 5, 0.2)
+check("no build-up at slide limit: 5 deltas = +0.01 s", near(gp("1loop_start"), 0.01, 1e-6), gp("1loop_start"))
+local e_before = gp("1loop_end")
+turn(2, 1, 5, 0.2)
+check("ring 2 under grid alt still moves loop end", near(gp("1loop_end"), e_before + 0.01, 1e-6), gp("1loop_end"))
+G.key(1, 8, 0)
+reset_loops()
+turn(1, 1, 50, 0.2)
+check("grid alt released: ring 1 back to loop start only", near(gp("1loop_start"), 5.10, 1e-6) and near(gp("1loop_end"), 10, 1e-6))
+reset_loops()
+G.key(1, 8, 1); turn(3, -1, 500, 0.2); G.key(1, 8, 0)
+check("ring 3 slides loop R", near(gp("2loop_start"), 4.00, 1e-6) and near(gp("2loop_end"), 9.00, 1e-6), gp("2loop_start") .. " " .. gp("2loop_end"))
+
+print("mute blocks volume ring")
+goto_page(1)
+params:set("1vol", 0.5)
+key(2, 1); key(2, 0)  -- mute L
+turn(1, 100, 1)
+check("muted L: ring 1 doesn't change 1vol", near(gp("1vol"), 0.5), gp("1vol"))
+key(2, 1); key(2, 0)  -- unmute L
+turn(1, 100, 1)
+check("unmuted L: ring 1 changes 1vol", gp("1vol") > 0.5, gp("1vol"))
+
+print("global fine/coarse on mix + play pages")
+goto_page(2)
+key(1, 1); enc(1, -1); key(1, 0)  -- coarse
+params:set("1feedback", 0.5)
+turn(2, 100, 1)
+local coarse = gp("1feedback") - 0.5
+key(1, 1); enc(1, 1); key(1, 0)   -- fine
+params:set("1feedback", 0.5)
+turn(2, 100, 1)
+local fine = gp("1feedback") - 0.5
+check("coarse: 100 deltas = +0.10 feedback", near(coarse, 0.10, 1e-6), coarse)
+check("fine: 100 deltas = +0.01 feedback", near(fine, 0.01, 1e-6), fine)
+A.key(1, 1)
+params:set("1feedback", 0.5)
+turn(2, 100, 1)
+A.key(1, 0)
+check("arc key forces coarse while global is fine", near(gp("1feedback") - 0.5, 0.10, 1e-6), gp("1feedback") - 0.5)
+key(1, 1); enc(1, -1); key(1, 0)  -- back to coarse
+
+print("quantized speed")
+params:set("speed_controls", 2)
+params:set("1speed", 1)
+local before = gp("1speed")
+turn(1, 1, 63, 0.01)
+check("63 deltas: no step", near(gp("1speed"), before), gp("1speed"))
+turn(1, 1, 1, 0.01)
+check("64th delta: one step", not near(gp("1speed"), before), gp("1speed"))
+params:set("speed_controls", 1)
+
+print("ring leds")
+goto_page(2)
+params:set("1speed", 1); params:set("2speed", -1)
+params:set("1feedback", 0.5)
+arc_redraw()
+check("speed 1 forward lights led 9 bright", leds[1][9] == 15, tostring(leds[1][9]))
+check("speed -1 reverse lights led 57 bright", leds[3][57] == 15, tostring(leds[3][57]))
+check("feedback 0.5 fills to led 32", leds[2][32] == 15 and leds[2][33] == nil, tostring(leds[2][32]))
+params:set("1speed", 4); params:set("2speed", -4); arc_redraw()
+check("speed +4 / -4 end at led 32 / 34", leds[1][32] == 15 and leds[3][34] == 15)
+goto_page(1)
+params:set("1pan", -1); params:set("2pan", 1); params:set("1vol", 1); arc_redraw()
+check("pan -1 ends at led 34", leds[2][34] == 15, tostring(leds[2][34]))
+check("pan +1 ends at led 32", leds[4][32] == 15, tostring(leds[4][32]))
+check("vol 1 fills ring", leds[1][64] == 15 and leds[1][1] == 5)
+goto_page(3)
+params:set("1loop_start", 0); params:set("1loop_end", 30); params:set("1loop_start", 15); arc_redraw()
+check("loop start ring highlights start (15 s = led 16)", leds[1][16] == 15, tostring(leds[1][16]))
+check("loop end ring highlights end (30 s = led 32)", leds[2][32] == 15, tostring(leds[2][32]))
+check("loop region lit between", leds[1][24] ~= nil and leds[1][40] == nil)
+
+print("screen redraw on every page")
+for p = 1, 3 do
+  goto_page(p)
+  for _, held in ipairs({0, 1}) do
+    A.key(1, held)
+    local ok, err = pcall(redraw)
+    check("redraw page " .. p .. " arc key " .. held, ok, err)
+  end
+end
+A.key(1, 0)
+
+print(string.format("\n%d passed, %d failed", pass, fail))
+os.exit(fail == 0 and 0 or 1)

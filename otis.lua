@@ -57,6 +57,25 @@
 -- ALT + enc2 = skip config
 -- ALT + enc3 = speed config
 --
+-- arc ----------
+--
+-- the arc follows the page.
+-- rings 1+2 = L, rings 3+4 = R
+--
+-- mix: vol L, pan L,
+--      vol R, pan R
+-- play: speed L, feedback L,
+--       speed R, feedback R
+-- edit: start L, end L,
+--       start R, end R
+--
+-- loop points are fine by
+-- default, spin fast to
+-- move further.
+-- hold arc key = coarse
+-- grid alt + ring 1/3 on
+-- edit = slide loop L/R
+--
 -- ----------
 --
 -- v2.3 by @justmat
@@ -68,6 +87,28 @@ engine.name = "Decimator"
 
 local g = grid.connect()
 local g_alt = false
+
+local a = arc.connect()
+local a_alt = false
+-- arc sensitivity (arc sends ~1024 deltas per revolution)
+-- values below are for coarse; fine (alt + enc1 right) is 10x finer,
+-- holding the arc key always forces coarse
+local ARC_SPEED_SENS = 1 / 20      -- free speed: ~4.0 per revolution
+local ARC_SPEED_QUANT_TICKS = 64   -- quantized speed: one step per 64 deltas
+local ARC_FEEDBACK_SENS = 1 / 10   -- feedback: ~0 -> 1 per revolution
+local ARC_VOL_SENS = 1 / 10        -- volume: ~0 -> 1 per revolution
+local ARC_PAN_SENS = 1 / 10        -- pan: ~full width per revolution
+-- loop points (seconds per delta). fine by default, with acceleration
+local ARC_LOOP_FINE = 0.002        -- ~2 secs per revolution when turned slowly
+local ARC_LOOP_COARSE = 0.02       -- ~20 secs per revolution (arc key held)
+local ARC_LOOP_ACCEL_MAX = 20      -- fastest spins move up to 20x fine
+local ARC_LOOP_ACCEL_LO = 200      -- deltas/sec where acceleration starts
+local ARC_LOOP_ACCEL_HI = 2000     -- deltas/sec where it reaches max
+local ARC_LOOP_STEP = 0.01         -- loop point resolution (param step)
+local arc_speed_accum = {0, 0}
+local arc_loop_accum = {0, 0, 0, 0}
+local arc_last_time = {0, 0, 0, 0}
+local arc_rate = {0, 0, 0, 0}
 
 local sc = include("lib/tlps")
 sc.file_path = "/home/we/dust/audio/tape/otis."
@@ -606,6 +647,11 @@ function init()
   grid_metro.event = function() grid_redraw() end
   grid_metro:start()
 
+  local arc_metro = metro.init()
+  arc_metro.time = 1/30
+  arc_metro.event = function() arc_redraw() end
+  arc_metro:start()
+
  audio.level_eng_cut(0)
 end
 
@@ -811,8 +857,9 @@ function redraw()
   end
   -- indicate fine/coarse adjustments
   screen.move(5, 5)
-  screen.level(alt == 1 and 15 or 1)
-  screen.text_right(fine_adjust == true and " f" or " c")
+  -- holding the arc key forces coarse on the arc, so show it
+  screen.level((alt == 1 or a_alt) and 15 or 1)
+  screen.text_right((fine_adjust == true and not a_alt) and " f" or " c")
   
   -- holding the lfo on/patch grid button will hijack the screen
   -- if an lfo on/patch button is held store the lfo index in id
@@ -1115,6 +1162,250 @@ function grid_redraw()
   end
   g:refresh()
 end
+
+-- arc stuff
+
+local function arc_speed(n, d)
+  -- mirror the norns play page: if an lfo is modulating this loop's
+  -- speed, the arc adjusts that lfo's offset instead
+  local l, r, spd_lfo = check_for_speed_modulation()
+  if (n == 1 and l) or (n == 2 and r) then
+    params:delta(spd_lfo[n] .. "offset", d * ARC_SPEED_SENS)
+  elseif params:get("speed_controls") == 1 then
+    params:delta(n .. "speed", d * ARC_SPEED_SENS)
+  else
+    -- quantized speeds step through the scale, so accumulate deltas
+    -- and only move one step per ARC_SPEED_QUANT_TICKS
+    arc_speed_accum[n] = arc_speed_accum[n] + d
+    if math.abs(arc_speed_accum[n]) >= ARC_SPEED_QUANT_TICKS then
+      speed_control(n, arc_speed_accum[n])
+      arc_speed_accum[n] = 0
+    end
+  end
+end
+
+
+local function arc_loop_secs(n, d)
+  -- convert ring deltas to seconds: coarse while the arc key is held,
+  -- otherwise fine, accelerating as the ring is spun faster
+  if a_alt then return d * ARC_LOOP_COARSE end
+  local now = util.time()
+  local dt = now - arc_last_time[n]
+  arc_last_time[n] = now
+  if dt > 0.1 then
+    arc_rate[n] = 0
+  else
+    -- smoothed deltas per second
+    arc_rate[n] = arc_rate[n] * 0.7 + (math.abs(d) / math.max(dt, 0.001)) * 0.3
+  end
+  local accel = util.clamp(util.linlin(ARC_LOOP_ACCEL_LO, ARC_LOOP_ACCEL_HI, 1, ARC_LOOP_ACCEL_MAX, arc_rate[n]), 1, ARC_LOOP_ACCEL_MAX)
+  return d * ARC_LOOP_FINE * accel
+end
+
+
+local function arc_loop_steps(n, secs)
+  -- loop points are quantized to ARC_LOOP_STEP and their param actions
+  -- re-set the value, so small moves would snap back. accumulate per ring
+  -- and only hand back whole steps (in seconds)
+  arc_loop_accum[n] = arc_loop_accum[n] + secs
+  local steps
+  if arc_loop_accum[n] >= 0 then
+    steps = math.floor(arc_loop_accum[n] / ARC_LOOP_STEP + 1e-6)
+  else
+    steps = math.ceil(arc_loop_accum[n] / ARC_LOOP_STEP - 1e-6)
+  end
+  local move = steps * ARC_LOOP_STEP
+  arc_loop_accum[n] = arc_loop_accum[n] - move
+  return move
+end
+
+
+local function arc_loop_limits(loop, which)
+  -- the range a loop point can move in (matches lib/tlps clamping)
+  local s, e = params:get(loop .. "loop_start"), params:get(loop .. "loop_end")
+  if which == "start" then
+    return 0, math.min(e - 0.01, 59.99)
+  else
+    return math.max(s + 0.01, 0.25), 60
+  end
+end
+
+
+local function arc_loop_point(n, loop, which, d)
+  local id = loop .. "loop_" .. which
+  local old = params:get(id)
+  local lo, hi = arc_loop_limits(loop, which)
+  -- already at a limit and turning into it: drop leftover movement so it
+  -- doesn't build up and delay turning back the other way
+  if (d > 0 and old >= hi - 1e-6) or (d < 0 and old <= lo + 1e-6) then
+    arc_loop_accum[n] = 0
+    return
+  end
+  local move = arc_loop_steps(n, arc_loop_secs(n, d))
+  if move ~= 0 then
+    params:set(id, old + move)
+  end
+end
+
+
+local function arc_loop_slide(n, loop, d)
+  -- move loop start and end together, keeping the loop length
+  local s, e = params:get(loop .. "loop_start"), params:get(loop .. "loop_end")
+  -- already at either end of the buffer: drop leftover movement
+  if (d > 0 and e >= 60 - 1e-6) or (d < 0 and s <= 1e-6) then
+    arc_loop_accum[n] = 0
+    return
+  end
+  local move = arc_loop_steps(n, arc_loop_secs(n, d))
+  if move == 0 then return end
+  move = util.clamp(move, -s, 60 - e)
+  if move == 0 then
+    arc_loop_accum[n] = 0
+    return
+  end
+  -- order matters: each point is clamped against the other
+  if move > 0 then
+    params:set(loop .. "loop_end", e + move)
+    params:set(loop .. "loop_start", s + move)
+  else
+    params:set(loop .. "loop_start", s + move)
+    params:set(loop .. "loop_end", e + move)
+  end
+end
+
+
+function a.delta(n, d)
+  -- the arc follows the current page
+  -- rings 1 & 2 control loop 1 (L), rings 3 & 4 control loop 2 (R)
+  local loop = n <= 2 and 1 or 2
+  local first = n % 2 == 1
+
+  if page == 3 then
+    -- edit: loop start / loop end (own fine/coarse handling)
+    if first and g_alt then
+      arc_loop_slide(n, loop, d)
+    elseif first then
+      arc_loop_point(n, loop, "start", d)
+    else
+      arc_loop_point(n, loop, "end", d)
+    end
+    return
+  end
+
+  -- other pages follow the global fine/coarse setting, arc key forces coarse
+  if fine_adjust and not a_alt then d = d * 0.1 end
+
+  if page == 1 then
+    -- mix: volume / pan
+    if first then
+      local muted = loop == 1 and muted_L or muted_R
+      if not muted then
+        params:delta(loop .. "vol", d * ARC_VOL_SENS)
+      end
+    else
+      params:delta(loop .. "pan", d * ARC_PAN_SENS)
+    end
+  elseif page == 2 then
+    -- play: speed / feedback
+    if first then
+      arc_speed(loop, d)
+    else
+      params:delta(loop .. "feedback", d * ARC_FEEDBACK_SENS)
+    end
+  end
+end
+
+
+function a.key(n, z)
+  -- hold the arc key for coarse adjustments
+  a_alt = z == 1
+end
+
+
+local function arc_pos(v, lo, hi)
+  -- map a value to an led position (1 - 64), led 1 is at the top
+  return util.clamp(math.floor(util.linlin(lo, hi, 1, 64.99, v)), 1, 64)
+end
+
+
+local function draw_arc_speed(ring, n)
+  -- bipolar: top is speed 0, clockwise is forward, counter-clockwise is reverse
+  local spd = params:get(n .. "speed")
+  local steps = util.round(util.linlin(0, 4, 0, 31, math.abs(spd)))
+  local dir = spd < 0 and -1 or 1
+  for i = 0, steps do
+    a:led(ring, ((dir * i) % 64) + 1, i == steps and 15 or 4)
+  end
+  -- mark speed 1 in each direction
+  a:led(ring, 9, steps >= 8 and dir == 1 and 15 or 2)
+  a:led(ring, 57, steps >= 8 and dir == -1 and 15 or 2)
+end
+
+
+local function draw_arc_feedback(ring, n)
+  local fb = params:get(n .. "feedback")
+  local steps = math.floor(fb * 64)
+  for i = 1, steps do
+    a:led(ring, i, i == steps and 15 or 5)
+  end
+  if steps == 0 then a:led(ring, 1, 1) end
+end
+
+
+local function draw_arc_vol(ring, n)
+  local muted = n == 1 and muted_L or muted_R
+  local steps = math.floor(params:get(n .. "vol") * 64)
+  for i = 1, steps do
+    a:led(ring, i, i == steps and (muted and 4 or 15) or (muted and 1 or 5))
+  end
+  if steps == 0 then a:led(ring, 1, 1) end
+end
+
+
+local function draw_arc_pan(ring, n)
+  -- centre at the top, left is counter-clockwise, right is clockwise
+  local pan = params:get(n .. "pan")
+  local steps = util.round(math.abs(pan) * 31)
+  local dir = pan < 0 and -1 or 1
+  for i = 0, steps do
+    a:led(ring, ((dir * i) % 64) + 1, i == steps and 15 or 4)
+  end
+end
+
+
+local function draw_arc_loop(ring, n, which)
+  -- show the loop region across the 60 second buffer, the play head,
+  -- and highlight the loop point this ring edits
+  local s = arc_pos(params:get(n .. "loop_start"), 0, 60)
+  local e = arc_pos(params:get(n .. "loop_end"), 0, 60)
+  for i = s, e do
+    a:led(ring, i, 3)
+  end
+  if positions[n] >= 0 then
+    a:led(ring, arc_pos(positions[n], 0, 60), 8)
+  end
+  a:led(ring, which == "start" and s or e, 15)
+end
+
+
+function arc_redraw()
+  a:all(0)
+  for n = 1, 2 do
+    local ring = n == 1 and 1 or 3
+    if page == 1 then
+      draw_arc_vol(ring, n)
+      draw_arc_pan(ring + 1, n)
+    elseif page == 2 then
+      draw_arc_speed(ring, n)
+      draw_arc_feedback(ring + 1, n)
+    else
+      draw_arc_loop(ring, n, "start")
+      draw_arc_loop(ring + 1, n, "end")
+    end
+  end
+  a:refresh()
+end
+
 
 function route_audio()
     clock.sleep(0.5)

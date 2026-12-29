@@ -196,6 +196,19 @@ function sc.init()
     params:add_control(i .. "pan_slew", i.. " pan slew", controlspec.new(0, 1, "lin", 0.01, 0.1, ""))
     params:set_action(i .. "pan_slew", function(x) softcut.pan_slew_time(i, x) end)
   end
+
+  -- cross routing: feed one loop's playback into the other loop's record input.
+  -- independent of feedback, and only recorded while the destination is
+  -- recording (rec off sets its rec level to 0). 0 disconnects the path.
+  -- caution: high cross + feedback levels can build up and clip.
+  params:add_separator("cross routing")
+  local function percent(param) return string.format("%d%%", util.round(param:get() * 100)) end
+  for _, r in ipairs({{1, 2}, {2, 1}}) do
+    local src, dst = r[1], r[2]
+    local id = "cross_" .. src .. "_" .. dst
+    params:add_control(id, src .. " > " .. dst, controlspec.new(0, 1, "lin", 0.01, 0, ""), percent)
+    params:set_action(id, function(x) softcut.level_cut_cut(src, dst, util.clamp(x, 0, 1)) end)
+  end
 end
 
 return sc

@@ -60,8 +60,9 @@ function P:hide() end
 function P:show() end
 _menu = {rebuild_params = function() end}
 function P:add_group() end
-function P:add_control(id, name, cs)
-  add({id = id, kind = "control", cs = cs, raw = cs:unmap(cs.default)})
+function P:add_control(id, name, cs, formatter)
+  add({id = id, name = name, kind = "control", cs = cs, raw = cs:unmap(cs.default), formatter = formatter,
+    get = function(self) return P:get(self.id) end})
 end
 function P:add_option(id, name, options, default)
   add({id = id, kind = "number", min = 1, max = #options, value = default or 1})
@@ -112,7 +113,12 @@ function P:bang() for _, p in ipairs(P.list) do if p.kind ~= "trigger" then bang
 ---------------------------------------------------------------- hardware / system stubs
 local noop = function() end
 local function sink() return setmetatable({}, {__index = function() return noop end}) end
-softcut = sink()
+-- softcut records the calls the tests check
+local sc_calls = {cut_cut = {}, rec_level = {}}
+softcut = setmetatable({
+  level_cut_cut = function(src, dst, v) sc_calls.cut_cut[src .. ">" .. dst] = v end,
+  rec_level = function(i, v) sc_calls.rec_level[i] = v end,
+}, {__index = function() return noop end})
 audio = sink()
 engine = sink()
 screen = sink()
@@ -121,7 +127,9 @@ clock = {run = noop, sleep = noop}
 poll = {set = function() return {start = noop} end}
 metro = {init = function() return {start = noop, stop = noop} end, free_all = noop}
 midi = {connect = function() return {} end, to_msg = function() return {} end}
-local G = {led = noop, all = noop, refresh = noop}
+local gleds = {}
+local G = {all = function() gleds = {} end, refresh = noop}
+function G:led(x, y, v) gleds[x .. "," .. y] = v end
 grid = {connect = function() return G end}
 
 -- arc stub records leds of the last frame
@@ -388,6 +396,96 @@ params:set("3lfo_freq", 1)
 turn(1, 1, 10, 0.2)
 check("holding lfo 3 maps ring 1 to 3lfo_freq", near(gp("3lfo_freq"), 1.05, 1e-6), gp("3lfo_freq"))
 G.key(5, 7, 0)
+
+print("cross routing: params + softcut")
+check("cross_1_2 defaults to 0", gp("cross_1_2") == 0)
+check("cross_2_1 defaults to 0", gp("cross_2_1") == 0)
+check("init routes 1>2 at 0", sc_calls.cut_cut["1>2"] == 0, tostring(sc_calls.cut_cut["1>2"]))
+check("init routes 2>1 at 0", sc_calls.cut_cut["2>1"] == 0, tostring(sc_calls.cut_cut["2>1"]))
+params:set("cross_1_2", 0.5)
+check("cross_1_2 0.5 -> level_cut_cut(1, 2, 0.5)", sc_calls.cut_cut["1>2"] == 0.5)
+check("2>1 unaffected", sc_calls.cut_cut["2>1"] == 0)
+params:set("cross_2_1", 0.3)
+check("cross_2_1 0.3 -> level_cut_cut(2, 1, 0.3)", near(sc_calls.cut_cut["2>1"], 0.3))
+check("1>2 unaffected", sc_calls.cut_cut["1>2"] == 0.5)
+params:set("cross_1_2", 1.7)
+check("clamped to 1", gp("cross_1_2") == 1 and sc_calls.cut_cut["1>2"] == 1)
+params:set("cross_1_2", 0)
+check("0 disconnects (level 0)", sc_calls.cut_cut["1>2"] == 0)
+local xp = params.by_id["cross_1_2"]
+params:set("cross_1_2", 0.5)
+check("menu shows percent (50%)", xp.formatter(xp) == "50%", xp.formatter(xp))
+check("menu names 1 > 2 / 2 > 1", xp.name == "1 > 2" and params.by_id["cross_2_1"].name == "2 > 1")
+params:set("1feedback", 0.6); params:set("cross_1_2", 0.9)
+check("feedback param unchanged by setting cross", near(gp("1feedback"), 0.6))
+params:set("cross_1_2", 0.5)
+params:set("2rec", 0)
+check("rec off on destination sets its rec level 0 (cross input not recorded)", sc_calls.rec_level[2] == 0)
+params:set("2rec", 1)
+check("rec back on restores rec level 1", sc_calls.rec_level[2] == 1)
+
+print("cross routing: grid")
+local expect = {0, 0.25, 0.5, 0.75, 1}
+local ok12, ok21 = true, true
+for k = 1, 5 do
+  G.key(9 + k, 4, 1); G.key(9 + k, 4, 0)
+  if not near(gp("cross_1_2"), expect[k]) then ok12 = false end
+  G.key(9 + k, 8, 1); G.key(9 + k, 8, 0)
+  if not near(gp("cross_2_1"), expect[k]) then ok21 = false end
+end
+check("row 4 keys 10-14 set L>R to 0/25/50/75/100%", ok12)
+check("row 8 keys 10-14 set R>L to 0/25/50/75/100%", ok21)
+G.key(12, 4, 1); G.key(12, 4, 0)
+check("directions independent", near(gp("cross_1_2"), 0.5) and near(gp("cross_2_1"), 1))
+G.key(10, 4, 1); G.key(10, 4, 0)
+check("first key disconnects", gp("cross_1_2") == 0 and sc_calls.cut_cut["1>2"] == 0)
+params:set("cross_1_2", 0.75); params:set("cross_2_1", 0)
+grid_redraw()
+check("leds: L>R 75% lights key 13", gleds["13,4"] == 15 and gleds["10,4"] == 4 and gleds["14,4"] == 4)
+check("leds: R>L 0% lights key 10", gleds["10,8"] == 15 and gleds["11,8"] == 4)
+check("pan row 3 leds still drawn", gleds["12,3"] ~= nil)
+check("lfo off buttons on row 8 still drawn", gleds["3,8"] ~= nil)
+check("grid alt led still drawn", gleds["1,8"] ~= nil)
+params:set("1pan", 0); G.key(14, 3, 1); G.key(14, 3, 0)
+check("pan row 3 still sets pan", near(gp("1pan"), 1))
+
+print("cross routing: lfo")
+check("lfo target list has 23 entries (2 appended)", params.by_id["1lfo_target"].max == 23)
+G.key(4, 7, 1)          -- hold lfo 2 on
+G.key(11, 4, 1); G.key(11, 4, 0)
+check("hold lfo + row 4 key patches cross_1_2 (target 22)", gp("2lfo_target") == 22, gp("2lfo_target"))
+G.key(13, 8, 1); G.key(13, 8, 0)
+check("hold lfo + row 8 key patches cross_2_1 (target 23)", gp("2lfo_target") == 23, gp("2lfo_target"))
+G.key(12, 7, 1); G.key(12, 7, 0)
+check("existing patch (pan R, target 5) still works", gp("2lfo_target") == 5, gp("2lfo_target"))
+G.key(4, 7, 0)
+G.key(1, 8, 1); G.key(4, 7, 1); G.key(4, 7, 0); G.key(1, 8, 0)
+check("grid alt + lfo button unpatches (target none)", gp("2lfo_target") == 1, gp("2lfo_target"))
+G.key(4, 8, 1); G.key(4, 8, 0)
+check("lfo off button still turns lfo off", gp("2lfo") == 1)
+-- drive the existing lfo update with set slopes
+for i = 1, 4 do params:set(i .. "lfo", 1) end
+params:set("1lfo", 2); params:set("1lfo_target", 22)
+local function mod(slope) lfo[1].slope = slope; lfo.process(); return gp("cross_1_2") end
+check("lfo slope -1 -> 0", near(mod(-1), 0))
+check("lfo slope 0 -> 0.5", near(mod(0), 0.5))
+check("lfo slope 1 -> 1", near(mod(1), 1))
+check("lfo with offset beyond range clamps (3 -> 1, -4 -> 0)", near(mod(3), 1) and near(mod(-4), 0))
+mod(0.2)
+check("modulated value reaches softcut (0.6)", near(sc_calls.cut_cut["1>2"], 0.6))
+grid_redraw()
+check("leds follow modulated value (0.6 -> key 12)", gleds["12,4"] == 15, tostring(gleds["12,4"]))
+params:set("1lfo_target", 23)
+lfo[1].slope = -0.5; lfo.process()
+check("lfo on cross_2_1 (slope -0.5 -> 0.25)", near(gp("cross_2_1"), 0.25))
+params:set("1lfo_target", 4)
+lfo[1].slope = 0.5; lfo.process()
+check("existing target 1pan still modulates", near(gp("1pan"), 0.5))
+params:set("1lfo_target", 8)
+lfo[1].slope = 0.4; lfo.process()
+check("existing target 1feedback still modulates", near(gp("1feedback"), 0.4))
+params:set("1lfo", 1); params:set("1lfo_target", 1)
+params:set("cross_1_2", 0); params:set("cross_2_1", 0)
 
 print("screen redraw on every page")
 for p = 1, 3 do

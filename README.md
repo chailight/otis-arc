@@ -74,6 +74,7 @@ _nb: on all pages, alt + enc 1 toggles between fine and coarse parameter adjustm
 
 * L/R loops are laid out identically.
 * touch a key inside the "loop position" area to jump to that point in the loop.
+* the 5 keys under each pan control (row 4 for L, row 8 for R, keys 10-14) set that loop's **cross routing** send: 0, 25, 50, 75 or 100%. the first key disconnects it.
 * holding the **grid alt** button and touching one of the speed up/down buttons will return speed to 1.
 * holding the **grid alt** button and turning enc 2/3 will "slide" your L/R loops around the buffer. 
 
@@ -103,6 +104,23 @@ while holding a grid **lfo on** button, the arc controls that lfo (release to go
 _nb: on the mix and play pages the arc follows the fine/coarse setting (alt + enc 1). so do lfo speed and offset._
 _nb: speed rings respect the speed controls setting (free or quantized). if an lfo is patched to speed, the ring adjusts that lfo's offset, as enc 2/3 do on the play page._
 _nb: volume can't be changed while a loop is muted, as with enc 2/3._
+
+---
+
+# cross routing
+
+each loop can feed its playback into the other loop's record input, so the loops can run independently, in series (L into R), or feeding each other.
+
+* **1 > 2** (`cross_1_2`) sends L's playback into R.
+* **2 > 1** (`cross_2_1`) sends R's playback into L.
+* set them from the grid (see above), the **cross routing** section of the parameters menu, midi mapping, or an lfo.
+* cross routing is separate from feedback: feedback keeps what's already on a loop, cross routing adds the other loop's output to it.
+* the destination only records the incoming signal while its rec is on. turn rec off to freeze a loop and protect it.
+* both default to 0, which is stock otis behaviour. setting one back to 0 disconnects it without clearing either buffer.
+
+to patch an lfo to cross routing, hold an **lfo on** button and touch one of the cross routing keys. the lfo sweeps the full 0-100% range; use its depth and offset to set how much.
+
+_nb: high cross routing and feedback levels together, especially both directions at once, can build up, clip and run away. there is no limiter: bring a send or feedback down to recover._
 
 ---
 

@@ -76,6 +76,10 @@
 -- grid alt + ring 1/3 on
 -- edit = slide loop L/R
 --
+-- grid rows 4/8, keys 10-14
+-- = cross routing L>R / R>L
+-- (0, 25, 50, 75, 100%)
+--
 -- hold a grid lfo on button:
 -- ring1 = lfo speed
 -- ring2 = lfo depth
@@ -265,6 +269,9 @@ local lfo_targets = {
   "crossover",
   "tone",
   "hiss",
+  -- appended so existing target indices (and saved psets) don't change
+  "cross_1_2",
+  "cross_2_1",
 }
 
 
@@ -345,6 +352,8 @@ function lfo.process()
         params:set(lfo_targets[target], lfo.scale(lfo[i].slope, -1, 1, 0.01, 1))
       elseif target == 21 then --noise
         params:set(lfo_targets[target], lfo.scale(lfo[i].slope, -1, 1, 0, 5))
+      elseif target == 22 or target == 23 then -- cross routing 1>2, 2>1
+        params:set(lfo_targets[target], util.clamp(lfo.scale(lfo[i].slope, -1, 1, 0.0, 1.0), 0, 1))
       end
     end
   end
@@ -930,6 +939,10 @@ function g.key(x, y, z)
         params:set(i .. "lfo_target", 4)
       elseif x >= 10 and x <= 14 and y == 7 then
         params:set(i .. "lfo_target", 5)
+      elseif x >= 10 and x <= 14 and y == 4 then
+        params:set(i .. "lfo_target", 22)
+      elseif x >= 10 and x <= 14 and y == 8 then
+        params:set(i .. "lfo_target", 23)
       end
     end
   end
@@ -1060,6 +1073,16 @@ function g.key(x, y, z)
         params:set("2pan", pan)
       end
     end
+    -- set cross routing send level (0, 25, 50, 75, 100%)
+    -- row 4 = L > R, row 8 = R > L
+    if x >= 10 and x <= 14 then
+      local level = (x - 10) / 4
+      if y == 4 then
+        params:set("cross_1_2", level)
+      elseif y == 8 then
+        params:set("cross_2_1", level)
+      end
+    end
     -- double/half loop length
     if x == 10 and y == 2 or x == 14 and y == 2 then
       local s, e = params:get("1loop_start"), params:get("1loop_end") 
@@ -1175,6 +1198,14 @@ function grid_redraw()
       g:led(j, i == 1 and 3 or 7, 4)
       g:led(math.floor(util.linlin(-1, 1, 10, 14, params:get(i == 1 and "1pan" or "2pan"))), i== 1 and 3 or 7, 15)
     end
+  end
+  -- cross routing send level, rounded to the nearest of the 5 keys
+  for i = 1, 2 do
+    local y = i == 1 and 4 or 8
+    for j = 10, 14 do
+      g:led(j, y, 4)
+    end
+    g:led(10 + util.round(params:get(i == 1 and "cross_1_2" or "cross_2_1") * 4), y, 15)
   end
   g:refresh()
 end

@@ -93,7 +93,14 @@ the arc follows the page selected with enc 1. rings 1 & 2 control the left loop,
 * hold the **arc key** for coarse adjustments on any page.
 * hold the **grid alt** button and turn ring 1 or 3 on the _edit_ page to slide the L/R loop around the buffer, keeping its length.
 
-_nb: on the mix and play pages the arc follows the fine/coarse setting (alt + enc 1)._
+while holding a grid **lfo on** button, the arc controls that lfo (release to go back to the page controls):
+
+* ring 1 = lfo speed (the moving dot shows the lfo's output)
+* ring 2 = lfo depth
+* ring 3 = lfo offset
+* ring 4 = lfo shape
+
+_nb: on the mix and play pages the arc follows the fine/coarse setting (alt + enc 1). so do lfo speed and offset._
 _nb: speed rings respect the speed controls setting (free or quantized). if an lfo is patched to speed, the ring adjusts that lfo's offset, as enc 2/3 do on the play page._
 _nb: volume can't be changed while a loop is muted, as with enc 2/3._
 

@@ -76,6 +76,12 @@
 -- grid alt + ring 1/3 on
 -- edit = slide loop L/R
 --
+-- hold a grid lfo on button:
+-- ring1 = lfo speed
+-- ring2 = lfo depth
+-- ring3 = lfo offset
+-- ring4 = lfo shape
+--
 -- ----------
 --
 -- otis-arc: otis with arc
@@ -112,6 +118,13 @@ local arc_speed_accum = {0, 0}
 local arc_loop_accum = {0, 0, 0, 0}
 local arc_last_time = {0, 0, 0, 0}
 local arc_rate = {0, 0, 0, 0}
+-- held lfo (grid lfo on button) controls
+local ARC_LFO_SPEED_SENS = 1 / 20  -- lfo speed: ~5 Hz per revolution
+local ARC_LFO_OFFSET_SENS = 1 / 20 -- lfo offset: ~3.5 per revolution
+local ARC_LFO_DEPTH_TICKS = 10     -- lfo depth: one step per 10 deltas (~0-100 per revolution)
+local ARC_LFO_SHAPE_TICKS = 64     -- lfo shape: one step per 64 deltas
+local arc_lfo_depth_accum = 0
+local arc_lfo_shape_accum = 0
 
 local sc = include("lib/tlps")
 sc.file_path = "/home/we/dust/audio/tape/otis."
@@ -836,11 +849,11 @@ local function draw_lfo_info()
   screen.move(75, 23)
   screen.text("shape: " .. lfo_types[params:get(lfo_index .. "lfo_shape")])
   screen.move(5, 33)
-  screen.text("1. speed: " .. params:get(lfo_index .. "lfo_freq"))
+  screen.text("1. speed: " .. string.format("%.2f", params:get(lfo_index .. "lfo_freq")))
   screen.move(75, 33)
   screen.text("2. depth: " .. params:get(lfo_index .. "lfo_depth"))
   screen.move(5, 43)
-  screen.text("3. offset: " .. params:get(lfo_index .. "offset"))
+  screen.text("3. offset: " .. string.format("%.1f", params:get(lfo_index .. "offset")))
 end
 
 
@@ -1277,7 +1290,64 @@ local function arc_loop_slide(n, loop, d)
 end
 
 
+local function held_lfo()
+  -- the lfo whose grid lfo on button is held (the one the screen shows),
+  -- or nil if none is held
+  if lfo_index and show_lfo_info[lfo_index] then return lfo_index end
+  local id = nil
+  for i = 1, 4 do
+    if show_lfo_info[i] then id = i end
+  end
+  return id
+end
+
+
+local function arc_step(accum, d, ticks)
+  -- count deltas, return (whole steps, remaining count)
+  accum = accum + d
+  local steps = 0
+  if math.abs(accum) >= ticks then
+    steps = accum > 0 and math.floor(accum / ticks) or math.ceil(accum / ticks)
+    accum = accum - steps * ticks
+  end
+  return steps, accum
+end
+
+
+local function arc_lfo(i, n, d)
+  -- held lfo: ring 1 speed, ring 2 depth, ring 3 offset, ring 4 shape
+  if n == 1 or n == 3 then
+    -- speed and offset follow the global fine/coarse setting
+    if fine_adjust and not a_alt then d = d * 0.1 end
+    if n == 1 then
+      params:delta(i .. "lfo_freq", d * ARC_LFO_SPEED_SENS)
+    else
+      params:delta(i .. "offset", d * ARC_LFO_OFFSET_SENS)
+    end
+  elseif n == 2 then
+    local steps
+    steps, arc_lfo_depth_accum = arc_step(arc_lfo_depth_accum, d, ARC_LFO_DEPTH_TICKS)
+    if steps ~= 0 then
+      params:set(i .. "lfo_depth", util.clamp(params:get(i .. "lfo_depth") + steps, 0, 100))
+    end
+  elseif n == 4 then
+    local steps
+    steps, arc_lfo_shape_accum = arc_step(arc_lfo_shape_accum, d, ARC_LFO_SHAPE_TICKS)
+    if steps ~= 0 then
+      params:set(i .. "lfo_shape", util.clamp(params:get(i .. "lfo_shape") + steps, 1, #lfo_types))
+    end
+  end
+end
+
+
 function a.delta(n, d)
+  -- holding a grid lfo on button maps the arc to that lfo
+  local held = held_lfo()
+  if held then
+    arc_lfo(held, n, d)
+    return
+  end
+
   -- the arc follows the current page
   -- rings 1 & 2 control loop 1 (L), rings 3 & 4 control loop 2 (R)
   local loop = n <= 2 and 1 or 2
@@ -1391,8 +1461,52 @@ local function draw_arc_loop(ring, n, which)
 end
 
 
+local function draw_arc_lfo(i)
+  -- ring 1: speed fill, with a dot showing the lfo's live output
+  local steps = arc_pos(params:get(i .. "lfo_freq"), 0.01, 10)
+  for x = 1, steps do
+    a:led(1, x, x == steps and 15 or 4)
+  end
+  if params:get(i .. "lfo") == 2 then
+    local out = util.round(util.clamp(lfo[i].slope, -1, 1) * 31)
+    local x = (out % 64) + 1
+    if x ~= steps then a:led(1, x, 9) end
+  end
+  -- ring 2: depth fill
+  local depth = params:get(i .. "lfo_depth")
+  local dsteps = math.floor(depth / 100 * 64)
+  for x = 1, dsteps do
+    a:led(2, x, x == dsteps and 15 or 5)
+  end
+  if dsteps == 0 then a:led(2, 1, 1) end
+  -- ring 3: offset, bipolar around the top (0)
+  local offset = params:get(i .. "offset")
+  local osteps = util.round(offset < 0 and offset / 4 * 31 or offset / 3 * 31)
+  local dir = osteps < 0 and -1 or 1
+  for x = 0, math.abs(osteps) do
+    a:led(3, ((dir * x) % 64) + 1, x == math.abs(osteps) and 15 or 4)
+  end
+  -- ring 4: shape, one segment per shape, the selected one bright
+  local shape = params:get(i .. "lfo_shape")
+  local seg = 64 / #lfo_types
+  for s = 1, #lfo_types do
+    local first = math.floor((s - 1) * seg) + 1
+    local last = math.floor(s * seg) - 1
+    for x = first, last do
+      a:led(4, x, s == shape and 15 or 2)
+    end
+  end
+end
+
+
 function arc_redraw()
   a:all(0)
+  local held = held_lfo()
+  if held then
+    draw_arc_lfo(held)
+    a:refresh()
+    return
+  end
   for n = 1, 2 do
     local ring = n == 1 and 1 or 3
     if page == 1 then

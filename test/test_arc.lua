@@ -332,6 +332,63 @@ check("loop start ring highlights start (15 s = led 16)", leds[1][16] == 15, tos
 check("loop end ring highlights end (30 s = led 32)", leds[2][32] == 15, tostring(leds[2][32]))
 check("loop region lit between", leds[1][24] ~= nil and leds[1][40] == nil)
 
+print("held lfo (grid lfo on button)")
+goto_page(3)
+reset_loops()
+key(1, 1); enc(1, -1); key(1, 0)  -- coarse
+params:set("1lfo_freq", 0.01); params:set("1lfo_depth", 25)
+params:set("1offset", 0); params:set("1lfo_shape", 1)
+G.key(3, 7, 1)  -- hold lfo 1 on
+check("holding turns lfo 1 on", gp("1lfo") == 2)
+turn(1, 1, 10, 0.2)
+check("ring 1 -> lfo speed in 0.01 steps (10 deltas = +0.05)", near(gp("1lfo_freq"), 0.06, 1e-6), gp("1lfo_freq"))
+turn(2, 1, 9, 0.2)
+check("ring 2: 9 deltas don't move depth", gp("1lfo_depth") == 25, gp("1lfo_depth"))
+turn(2, 1, 1, 0.2)
+check("ring 2: 10th delta = depth +1", gp("1lfo_depth") == 26, gp("1lfo_depth"))
+turn(2, 1, 2000, 0.2)
+check("depth stops at 100", gp("1lfo_depth") == 100, gp("1lfo_depth"))
+turn(2, -1, 2000, 0.2)
+check("depth stops at 0", gp("1lfo_depth") == 0, gp("1lfo_depth"))
+turn(3, 1, 100, 0.2)
+check("ring 3 -> offset (+0.35 -> 0.3/0.4 at 0.1 step)", gp("1offset") > 0.25 and gp("1offset") < 0.45, gp("1offset"))
+turn(4, 1, 64, 0.2)
+check("ring 4: 64 deltas = next shape", gp("1lfo_shape") == 2, gp("1lfo_shape"))
+turn(4, 1, 1000, 0.2)
+check("shape stops at last (r env)", gp("1lfo_shape") == 5, gp("1lfo_shape"))
+turn(4, -1, 1000, 0.2)
+check("shape stops at first (sine)", gp("1lfo_shape") == 1, gp("1lfo_shape"))
+check("loop points untouched while lfo held", near(gp("1loop_start"), 5) and near(gp("1loop_end"), 10))
+-- E1 controls lfo speed while the button is held, so set fine before holding
+G.key(3, 7, 0); key(1, 1); enc(1, 1); key(1, 0); G.key(3, 7, 1)  -- fine
+params:set("1lfo_freq", 1)
+turn(1, 1, 100, 0.2)
+check("fine: 100 deltas = +0.05 Hz", near(gp("1lfo_freq"), 1.05, 1e-6), gp("1lfo_freq"))
+A.key(1, 1); params:set("1lfo_freq", 1); turn(1, 1, 100, 0.2); A.key(1, 0)
+check("arc key forces coarse: 100 deltas = +0.50 Hz", near(gp("1lfo_freq"), 1.50, 1e-6), gp("1lfo_freq"))
+G.key(3, 7, 0); key(1, 1); enc(1, -1); key(1, 0); G.key(3, 7, 1)  -- coarse
+
+print("held lfo ring leds")
+params:set("1lfo_freq", 10); params:set("1lfo_depth", 50)
+params:set("1offset", -4); params:set("1lfo_shape", 3)
+arc_redraw()
+check("speed 10 fills to led 64", leds[1][64] == 15, tostring(leds[1][64]))
+check("depth 50 ends at led 32", leds[2][32] == 15 and leds[2][33] == nil, tostring(leds[2][32]))
+check("offset -4 ends at led 34", leds[3][34] == 15, tostring(leds[3][34]))
+check("shape 3 segment bright, others dim", leds[4][30] == 15 and leds[4][10] == 2, tostring(leds[4][30]) .. " " .. tostring(leds[4][10]))
+params:set("1offset", 3); arc_redraw()
+check("offset +3 ends at led 32", leds[3][32] == 15, tostring(leds[3][32]))
+check("lfo hold screen redraws", (pcall(redraw)))
+
+G.key(3, 7, 0)  -- release
+turn(1, 1, 50, 0.2)
+check("release: arc back to edit page (loop start +0.10)", near(gp("1loop_start"), 5.10, 1e-6), gp("1loop_start"))
+G.key(5, 7, 1)  -- hold lfo 3
+params:set("3lfo_freq", 1)
+turn(1, 1, 10, 0.2)
+check("holding lfo 3 maps ring 1 to 3lfo_freq", near(gp("3lfo_freq"), 1.05, 1e-6), gp("3lfo_freq"))
+G.key(5, 7, 0)
+
 print("screen redraw on every page")
 for p = 1, 3 do
   goto_page(p)

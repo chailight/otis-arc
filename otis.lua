@@ -80,9 +80,11 @@
 -- enc3 = 2>1 and erosion 1.
 -- filter encoders follow the
 -- loop number. arc rings on
--- route + filter are by path:
--- rings 1+2 = what 2 records,
--- rings 3+4 = what 1 records.
+-- route are by path (rings
+-- 1+2 = what 2 records, rings
+-- 3+4 = what 1 records); on
+-- filter, rings 1+2 = loop 1,
+-- rings 3+4 = loop 2.
 --
 -- arc ----------
 --
@@ -110,8 +112,8 @@
 --
 -- route: 1>2 send, erosion 2,
 --        2>1 send, erosion 1
--- filter: rec filter 2, cutoff 2,
---         rec filter 1, cutoff 1
+-- filter: cutoff 1, rec filter 1,
+--         cutoff 2, rec filter 2
 --
 -- hold a grid lfo on button:
 -- ring1 = lfo speed
@@ -1548,8 +1550,9 @@ end
 
 
 local function arc_route_filter(n, d)
-  -- route / filter pages, grouped by path:
+  -- route page, grouped by path:
   -- rings 1 & 2 = the 1 > 2 path, rings 3 & 4 = the 2 > 1 path
+  -- filter page, by loop: rings 1 & 2 = loop 1, rings 3 & 4 = loop 2
   if page == 4 then
     if fine_adjust and not a_alt then d = d * 0.1 end
     if n == 1 then
@@ -1562,9 +1565,9 @@ local function arc_route_filter(n, d)
       params:delta("1erosion", d * ARC_EROSION_SENS)
     end
   else
-    -- filter: ring 1 = 2 type, ring 2 = 2 cutoff, ring 3 = 1 type, ring 4 = 1 cutoff
-    local loop = n <= 2 and 2 or 1
-    if n == 1 or n == 3 then
+    -- filter: ring 1 = 1 cutoff, ring 2 = 1 type, ring 3 = 2 cutoff, ring 4 = 2 type
+    local loop = n <= 2 and 1 or 2
+    if n == 2 or n == 4 then
       local steps
       steps, arc_filter_type_accum[loop] = arc_step(arc_filter_type_accum[loop], d, ARC_FILTER_TYPE_TICKS)
       if steps ~= 0 then
@@ -1811,10 +1814,10 @@ function arc_redraw()
     a:refresh()
     return
   elseif page == 5 then
-    draw_arc_filter_type(1, 2)
-    draw_arc_cutoff(2, 2)
-    draw_arc_filter_type(3, 1)
-    draw_arc_cutoff(4, 1)
+    draw_arc_cutoff(1, 1)
+    draw_arc_filter_type(2, 1)
+    draw_arc_cutoff(3, 2)
+    draw_arc_filter_type(4, 2)
     a:refresh()
     return
   end

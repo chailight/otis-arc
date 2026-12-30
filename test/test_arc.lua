@@ -129,13 +129,14 @@ end})
 audio = sink()
 engine = sink()
 -- screen records text with its position, so screen layout can be checked
-local screen_text, sx, sy = {}, 0, 0
+local screen_text, sx, sy, slevel = {}, 0, 0, 15
 screen = setmetatable({
   clear = function() screen_text = {} end,
   move = function(x, y) sx, sy = x, y end,
-  text = function(s) table.insert(screen_text, {x = sx, y = sy, align = "left", s = s}) end,
-  text_center = function(s) table.insert(screen_text, {x = sx, y = sy, align = "center", s = s}) end,
-  text_right = function(s) table.insert(screen_text, {x = sx, y = sy, align = "right", s = s}) end,
+  level = function(l) slevel = l end,
+  text = function(s) table.insert(screen_text, {x = sx, y = sy, align = "left", s = s, level = slevel}) end,
+  text_center = function(s) table.insert(screen_text, {x = sx, y = sy, align = "center", s = s, level = slevel}) end,
+  text_right = function(s) table.insert(screen_text, {x = sx, y = sy, align = "right", s = s, level = slevel}) end,
 }, {__index = function() return noop end})
 local function screen_lines()
   -- text drawn below the header, in drawing order
@@ -568,6 +569,36 @@ check("route: key 2 turns send 1>2 off", gp("cross_1_2") == 0)
 check("route: key 3 leaves 2>1", near(gp("cross_2_1"), 0.05))
 key(3, 1); key(3, 0)
 check("route: key 3 turns send 2>1 off", gp("cross_2_1") == 0)
+-- kill keeps lfos on the send running, re-centred on 0
+for i = 1, 4 do params:set(i .. "lfo", 1) end
+params:set("1lfo", 2); params:set("1lfo_target", 22); params:set("1offset", 0.5)
+params:set("2lfo", 2); params:set("2lfo_target", 23)
+params:set("4lfo", 2); params:set("4lfo_target", 4); params:set("4offset", 0.3)
+lfo[1].slope = 0.5; lfo.process()
+check("lfo drives send 1>2 before kill", gp("cross_1_2") > 0)
+key(2, 1); key(2, 0)
+check("key 2 leaves the lfo on send 1>2 running", gp("1lfo") == 2 and gp("1lfo_target") == 22)
+check("key 2 re-centres that lfo on 0 (offset -1)", near(gp("1offset"), -1))
+check("key 2 sets send 1>2 to 0", gp("cross_1_2") == 0)
+check("key 2 leaves other lfos alone", gp("2lfo") == 2 and near(gp("4offset"), 0.3))
+-- the lfo carries on from 0: slope = wave * depth + offset
+lfo[1].slope = 0.5 * 1 + gp("1offset"); lfo.process()
+check("lfo carries on modulating around 0 (wave +0.5 -> 25%)", near(gp("cross_1_2"), 0.25), gp("cross_1_2"))
+lfo[1].slope = -0.5 + gp("1offset"); lfo.process()
+check("lower half of the swing clamps at 0", gp("cross_1_2") == 0)
+key(3, 1); key(3, 0)
+check("key 3 keeps the lfo on send 2>1 running", gp("2lfo") == 2 and near(gp("2offset"), -1) and gp("cross_2_1") == 0)
+-- grid keys set the level and re-centre the lfo
+G.key(12, 4, 1); G.key(12, 4, 0)
+check("grid 50% key re-centres lfo on 50% (offset 0)", near(gp("1offset"), 0) and near(gp("cross_1_2"), 0.5) and gp("1lfo") == 2)
+lfo[1].slope = 0.2 + gp("1offset"); lfo.process()
+check("lfo modulates from the new level (wave +0.2 -> 60%)", near(gp("cross_1_2"), 0.6), gp("cross_1_2"))
+G.key(14, 8, 1); G.key(14, 8, 0)
+check("grid 100% key on row 8 re-centres lfo 2 (offset 1)", near(gp("2offset"), 1) and near(gp("cross_2_1"), 1))
+G.key(10, 4, 1); G.key(10, 4, 0)
+check("grid 0% key: send 0, lfo still on, offset -1", gp("cross_1_2") == 0 and gp("1lfo") == 2 and near(gp("1offset"), -1))
+for i = 1, 4 do params:set(i .. "lfo", 1); params:set(i .. "lfo_target", 1); params:set(i .. "offset", 0) end
+params:set("cross_1_2", 0); params:set("cross_2_1", 0); params:set("1pan", 0)
 G.key(1, 8, 0)
 goto_page(5)
 params:set("1erosion_cutoff", 5000); params:set("2erosion_cutoff", 5000)

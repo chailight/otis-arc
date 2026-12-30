@@ -69,6 +69,8 @@ _nb: turning rec L/R off will hold the buffer, allowing use as a looper._
 * key 2 = kill send 1 > 2 (set it to 0)
 * key 3 = kill send 2 > 1 (set it to 0)
 
+_the kill labels light while the send is above 0. an lfo on the send keeps running, re-centred on 0 (see [cross routing](#cross-routing))._
+
 * enc 2 = send 1 > 2
 * enc 3 = send 2 > 1
 * ALT + enc 2 = erosion 2
@@ -93,7 +95,7 @@ _nb: on all pages, alt + enc 1 toggles between fine and coarse parameter adjustm
 
 * L/R loops are laid out identically.
 * touch a key inside the "loop position" area to jump to that point in the loop.
-* the 5 keys under each pan control (row 4 for L, row 8 for R, keys 10-14) set that loop's **cross routing** send: 0, 25, 50, 75 or 100%. the first key disconnects it.
+* the 5 keys under each pan control (row 4 for L, row 8 for R, keys 10-14) set that loop's **cross routing** send: 0, 25, 50, 75 or 100%. the first key disconnects it (unless an lfo is modulating it, see [cross routing](#cross-routing)).
 * holding the **grid alt** button and touching one of the speed up/down buttons will return speed to 1.
 * holding the **grid alt** button and turning enc 2/3 will "slide" your L/R loops around the buffer. 
 
@@ -143,6 +145,8 @@ each loop can feed its playback into the other loop's record input, so the loops
 * both default to 0, which is stock otis behaviour. setting one back to 0 disconnects it without clearing either buffer.
 
 to patch an lfo to cross routing, hold an **lfo on** button and touch one of the cross routing keys. the lfo sweeps the full 0-100% range; use its depth and offset to set how much.
+
+while an lfo is modulating a send, the grid keys and key 2 / key 3 on the route page don't turn it off. they set the send to the new level and move the lfo's offset so its swing is centred there; the lfo carries on from that level. at 0 the lfo still opens the send on the upper half of its swing; turn the lfo off or its depth down to close the send fully.
 
 _nb: high cross routing and feedback levels together, especially both directions at once, can build up, clip and run away. there is no limiter: bring a send or feedback down (or press key 2 / key 3 on the route page) to recover._
 

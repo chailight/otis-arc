@@ -522,12 +522,28 @@ local function filter_enc(n, d)
 end
 
 
+-- lfo target index for each send (see lfo_targets)
+local send_lfo_target = {cross_1_2 = 22, cross_2_1 = 23}
+
+local function set_send(id, v)
+  -- set a send level. any running lfo on the send keeps going, re-centred on
+  -- the new level: the lfo maps slope -1..1 to 0..1, so offset 2v - 1 puts
+  -- the middle of its swing at v.
+  for i = 1, 4 do
+    if params:get(i .. "lfo") == 2 and params:get(i .. "lfo_target") == send_lfo_target[id] then
+      params:set(i .. "offset", 2 * v - 1)
+    end
+  end
+  params:set(id, v)
+end
+
 local function route_key(n, z)
-  -- key 2 / key 3 disconnect a send (e.g. to stop runaway feedback)
+  -- key 2 / key 3 set a send to 0 (e.g. to stop runaway feedback).
+  -- an lfo on the send keeps running, re-centred on 0.
   if n == 2 and z == 1 then
-    params:set("cross_1_2", 0)
+    set_send("cross_1_2", 0)
   elseif n == 3 and z == 1 then
-    params:set("cross_2_1", 0)
+    set_send("cross_2_1", 0)
   end
 end
 
@@ -1243,10 +1259,11 @@ function g.key(x, y, z)
     -- row 4 = L > R, row 8 = R > L
     if x >= 10 and x <= 14 then
       local level = (x - 10) / 4
+      -- an lfo on the send keeps running, re-centred on the new level
       if y == 4 then
-        params:set("cross_1_2", level)
+        set_send("cross_1_2", level)
       elseif y == 8 then
-        params:set("cross_2_1", level)
+        set_send("cross_2_1", level)
       end
     end
     -- double/half loop length

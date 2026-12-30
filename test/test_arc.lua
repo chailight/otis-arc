@@ -684,8 +684,7 @@ check("filter line 1: cutoff 1", L[1] and L[1].s == "cutoff 1 : 1000 hz", L[1] a
 check("filter line 2: cutoff 2", L[2] and L[2].s == "cutoff 2 : 5000 hz", L[2] and L[2].s)
 check("filter line 3: filter 1", L[3] and L[3].s == "filter 1 : hp", L[3] and L[3].s)
 check("filter line 4: filter 2", L[4] and L[4].s == "filter 2 : bp", L[4] and L[4].s)
-check("filter bottom: erosion 1 left", L[5] and L[5].s == "erosion 1 : 5.0%" and L[5].align == "left", L[5] and L[5].s)
-check("filter bottom: erosion 2 right, same label format", L[6] and L[6].s == "erosion 2 : 20%" and L[6].align == "right", L[6] and L[6].s)
+check("filter bottom: one centred line for both erosions", L[5] and L[5].s == "erosion 1 : 5.0%  -- 2 : 20%" and L[5].align == "center" and L[5].y == 52 and L[6] == nil, L[5] and L[5].s)
 params:set("cross_1_2", 0); params:set("2erosion", 0); params:set("1erosion", 0)
 params:set("1erosion_cutoff", 5000); params:set("1erosion_type", 1); params:set("2erosion_type", 1)
 

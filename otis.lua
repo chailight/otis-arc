@@ -1003,10 +1003,8 @@ local function draw_page_filter()
 
   -- erosion amounts, for reference (set on the route page)
   screen.level(3)
-  screen.move(5, 52)
-  screen.text("erosion 1 : " .. pct(params:get("1erosion")))
-  screen.move(122, 52)
-  screen.text_right("erosion 2 : " .. pct(params:get("2erosion")))
+  screen.move(64, 52)
+  screen.text_center("erosion 1 : " .. pct(params:get("1erosion")) .. "  -- 2 : " .. pct(params:get("2erosion")))
 end
 
 

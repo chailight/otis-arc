@@ -146,7 +146,7 @@ each loop can feed its playback into the other loop's record input, so the loops
 
 to patch an lfo to cross routing, hold an **lfo on** button and touch one of the cross routing keys. the lfo sweeps the full 0-100% range; use its depth and offset to set how much.
 
-while an lfo is modulating a send, the grid keys and key 2 / key 3 on the route page don't turn it off. they set the send to the new level and move the lfo's offset so its swing is centred there; the lfo carries on from that level. at 0 the lfo still opens the send on the upper half of its swing; turn the lfo off or its depth down to close the send fully.
+while an lfo is modulating a send, the grid keys, key 2 / key 3 on the route page, and the send's encoder and arc ring don't fight it or turn it off. they move the lfo's offset so its swing is centred on the new level (the grid keys and kill keys also set the send there straight away), and the lfo carries on from that level. at 0 the lfo still opens the send on the upper half of its swing; turn the lfo off or its depth down to close the send fully.
 
 _nb: high cross routing and feedback levels together, especially both directions at once, can build up, clip and run away. there is no limiter: bring a send or feedback down (or press key 2 / key 3 on the route page) to recover._
 

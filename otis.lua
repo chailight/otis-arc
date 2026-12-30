@@ -482,6 +482,41 @@ local function edit_enc(n, d)
 end
 
 
+-- lfo target index for each send (see lfo_targets)
+local send_lfo_target = {cross_1_2 = 22, cross_2_1 = 23}
+
+local function set_send(id, v)
+  -- set a send level. any running lfo on the send keeps going, re-centred on
+  -- the new level: the lfo maps slope -1..1 to 0..1, so offset 2v - 1 puts
+  -- the middle of its swing at v.
+  for i = 1, 4 do
+    if params:get(i .. "lfo") == 2 and params:get(i .. "lfo_target") == send_lfo_target[id] then
+      params:set(i .. "offset", 2 * v - 1)
+    end
+  end
+  params:set(id, v)
+end
+
+local function nudge_send(id, d)
+  -- change a send by d (params:delta units: 1 = 1%). if an lfo is modulating
+  -- the send, move the centre of its swing instead (as the grid keys do),
+  -- so the change isn't overwritten by the next lfo update
+  local running = {}
+  for i = 1, 4 do
+    if params:get(i .. "lfo") == 2 and params:get(i .. "lfo_target") == send_lfo_target[id] then
+      table.insert(running, i)
+    end
+  end
+  if #running == 0 then
+    params:delta(id, d)
+    return
+  end
+  local centre = util.clamp((params:get(running[1] .. "offset") + 1) / 2 + d * 0.01, 0, 1)
+  for _, i in ipairs(running) do
+    params:set(i .. "offset", 2 * centre - 1)
+  end
+end
+
 -- route page encoders are grouped by path:
 -- enc 2 = the 1 > 2 path (send 1 > 2, then erosion of loop 2)
 -- enc 3 = the 2 > 1 path (send 2 > 1, then erosion of loop 1)
@@ -495,9 +530,9 @@ local function route_enc(n, d)
     end
   else
     if n == 2 then
-      params:delta("cross_1_2", d)
+      nudge_send("cross_1_2", d)
     elseif n == 3 then
-      params:delta("cross_2_1", d)
+      nudge_send("cross_2_1", d)
     end
   end
 end
@@ -521,21 +556,6 @@ local function filter_enc(n, d)
   end
 end
 
-
--- lfo target index for each send (see lfo_targets)
-local send_lfo_target = {cross_1_2 = 22, cross_2_1 = 23}
-
-local function set_send(id, v)
-  -- set a send level. any running lfo on the send keeps going, re-centred on
-  -- the new level: the lfo maps slope -1..1 to 0..1, so offset 2v - 1 puts
-  -- the middle of its swing at v.
-  for i = 1, 4 do
-    if params:get(i .. "lfo") == 2 and params:get(i .. "lfo_target") == send_lfo_target[id] then
-      params:set(i .. "offset", 2 * v - 1)
-    end
-  end
-  params:set(id, v)
-end
 
 local function route_key(n, z)
   -- key 2 / key 3 set a send to 0 (e.g. to stop runaway feedback).
@@ -872,13 +892,13 @@ local function draw_page_play()
   screen.level(alt == 1 and 3 or 15)
   screen.move(64, 15)
   if l then
-    screen.text_center("spd:" .. string.format("%.2f", math.abs(params:get("1speed"))) .. " " .. "offset:" .. params:get(lfo[1] .. "offset"))
+    screen.text_center("spd:" .. string.format("%.2f", math.abs(params:get("1speed"))) .. " " .. "offset:" .. string.format("%.2f", params:get(lfo[1] .. "offset")))
   else
    screen.text_center("speed L : " .. string.format("%.2f", math.abs(params:get("1speed"))))
   end
   screen.move(64, 23)
   if r then
-    screen.text_center("spd:" .. string.format("%.2f", math.abs(params:get("2speed"))) .. " " .. "offset:" .. params:get(lfo[2] .. "offset"))
+    screen.text_center("spd:" .. string.format("%.2f", math.abs(params:get("2speed"))) .. " " .. "offset:" .. string.format("%.2f", params:get(lfo[2] .. "offset")))
   else
     screen.text_center("speed R : " .. string.format("%.2f", math.abs(params:get("2speed"))))
   end
@@ -1040,7 +1060,7 @@ local function draw_lfo_info()
   screen.move(75, 33)
   screen.text("2. depth: " .. params:get(lfo_index .. "lfo_depth"))
   screen.move(5, 43)
-  screen.text("3. offset: " .. string.format("%.1f", params:get(lfo_index .. "offset")))
+  screen.text("3. offset: " .. string.format("%.2f", params:get(lfo_index .. "offset")))
 end
 
 
@@ -1571,11 +1591,11 @@ local function arc_route_filter(n, d)
   if page == 4 then
     if fine_adjust and not a_alt then d = d * 0.1 end
     if n == 1 then
-      params:delta("cross_1_2", d * ARC_SEND_SENS)
+      nudge_send("cross_1_2", d * ARC_SEND_SENS)
     elseif n == 2 then
       params:delta("2erosion", d * ARC_EROSION_SENS)
     elseif n == 3 then
-      params:delta("cross_2_1", d * ARC_SEND_SENS)
+      nudge_send("cross_2_1", d * ARC_SEND_SENS)
     elseif n == 4 then
       params:delta("1erosion", d * ARC_EROSION_SENS)
     end

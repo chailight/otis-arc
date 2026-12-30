@@ -23,7 +23,7 @@ join the conversation at - https://llllllll.co/t/22149
 
 ---
 
-there are three pages, _mix_, _play_, and _edit_. navigate with encoder 1. hold key 1 for ALT.
+there are five pages, _mix_, _play_, _edit_, _route_, and _filter_. navigate with encoder 1. hold key 1 for ALT.
 
 ### _mix_
 
@@ -64,6 +64,25 @@ _skip behavior by default is a loop reset; however, it can be configured to jump
 
 _nb: turning rec L/R off will hold the buffer, allowing use as a looper._
 
+### _route_
+
+* key 2 = turn send 1 > 2 off
+* key 3 = turn send 2 > 1 off
+
+* enc 2 = send 1 > 2
+* enc 3 = send 2 > 1
+* ALT + enc 2 = erosion 2
+* ALT + enc 3 = erosion 1
+
+### _filter_
+
+* enc 2 = rec cutoff 2
+* enc 3 = rec cutoff 1
+* ALT + enc 2 = rec filter 2 (lp, hp, bp)
+* ALT + enc 3 = rec filter 1 (lp, hp, bp)
+
+_nb: route and filter are grouped by path rather than by loop: enc 2 is the 1 > 2 send and the filtering of what loop 2 records, enc 3 is the 2 > 1 send and the filtering of what loop 1 records. see [cross routing](#cross-routing) and [record filters](#record-filters)._
+
 _nb: on all pages, alt + enc 1 toggles between fine and coarse parameter adjustments. turn enc 1 right for fine, left for coarse._
 ---
 
@@ -82,13 +101,15 @@ _nb: on all pages, alt + enc 1 toggles between fine and coarse parameter adjustm
 
 # arc
 
-the arc follows the page selected with enc 1. rings 1 & 2 control the left loop, rings 3 & 4 the right loop.
+the arc follows the page selected with enc 1. on mix, play and edit, rings 1 & 2 control the left loop and rings 3 & 4 the right loop. on route and filter, rings 1 & 2 are the 1 > 2 path and rings 3 & 4 the 2 > 1 path.
 
 | page | ring 1 | ring 2 | ring 3 | ring 4 |
 |---|---|---|---|---|
 | _mix_ | vol L | pan L | vol R | pan R |
 | _play_ | tape speed L | feedback L | tape speed R | feedback R |
 | _edit_ | loop start L | loop end L | loop start R | loop end R |
+| _route_ | send 1 > 2 | erosion 2 | send 2 > 1 | erosion 1 |
+| _filter_ | rec filter 2 | rec cutoff 2 | rec filter 1 | rec cutoff 1 |
 
 * on the _edit_ page, loop points are fine by default (~2 secs per turn). spin a ring fast to move further.
 * hold the **arc key** for coarse adjustments on any page.
@@ -101,7 +122,10 @@ while holding a grid **lfo on** button, the arc controls that lfo (release to go
 * ring 3 = lfo offset
 * ring 4 = lfo shape
 
-_nb: on the mix and play pages the arc follows the fine/coarse setting (alt + enc 1). so do lfo speed and offset._
+* on _route_, sends and erosion move ~50% per turn (~5% in fine), and any value above 0 lights at least one led. 0 shows a dim marker.
+* on _filter_, cutoff moves on a log scale (~100 Hz to 12 kHz per turn) and shows as a bright marker. rec filter type steps lp, hp, bp, one step per 1/16 turn, and stops at each end.
+
+_nb: on the mix, play, route and filter pages the arc follows the fine/coarse setting (alt + enc 1). so do lfo speed and offset._
 _nb: speed rings respect the speed controls setting (free or quantized). if an lfo is patched to speed, the ring adjusts that lfo's offset, as enc 2/3 do on the play page._
 _nb: volume can't be changed while a loop is muted, as with enc 2/3._
 
@@ -120,7 +144,23 @@ each loop can feed its playback into the other loop's record input, so the loops
 
 to patch an lfo to cross routing, hold an **lfo on** button and touch one of the cross routing keys. the lfo sweeps the full 0-100% range; use its depth and offset to set how much.
 
-_nb: high cross routing and feedback levels together, especially both directions at once, can build up, clip and run away. there is no limiter: bring a send or feedback down to recover._
+_nb: high cross routing and feedback levels together, especially both directions at once, can build up, clip and run away. there is no limiter: bring a send or feedback down (or press key 2 / key 3 on the route page) to recover._
+
+---
+
+# record filters
+
+each loop has a filter on what it records (softcut's pre filter), so material degrades a little more each time it's recorded, cross routed and recorded again.
+
+* **erosion** (`1erosion`, `2erosion`, 0-100%) blends the dry input with the filtered input: 0% is fully dry (stock otis), 100% is fully filtered.
+* **rec cutoff** (`1erosion_cutoff`, `2erosion_cutoff`, 100 Hz - 12 kHz, default 5 kHz).
+* **rec filter** (`1erosion_type`, `2erosion_type`): lp, hp or bp. fixed, non-resonant (rq 1.414).
+* the filter acts on everything the loop records: cross routed material and external input alike.
+* it only changes new recording. frozen (rec off) material isn't affected.
+* erosion amount, sends and cutoff can be lfo targets (choose them in the lfo target param). rec filter type can't.
+
+_nb: otis's stock setting links softcut's record cutoff to tape speed (`pre_filter_fc_mod` = 1), and it's left that way, so the actual cutoff may shift with speed (likely lower at slow speeds)._
+_nb: between 0% and 100% erosion, dry and filtered signals are mixed, so hp and bp in particular may thin out slightly in the middle of the range._
 
 ---
 

@@ -73,6 +73,48 @@ function sc.rec_control(id, state)
 end
 
 
+-- record (pre) filter / erosion --------
+-- stock otis record filter, set in sc.init: fully dry, all filter taps off.
+-- pre_filter_fc_mod stays at the stock 1 (cutoff follows tape rate).
+local stock_pre_filter = {dry = 1, lp = 0, hp = 0, bp = 0, br = 0, fc = 1200, rq = 5}
+local EROSION_RQ = 1.414            -- fixed, non-resonant
+local erosion_types = {"lp", "hp", "bp"}
+-- last values sent to softcut, so unchanged values aren't sent again
+local pre_filter_sent = {{}, {}}
+for i = 1, 2 do
+  for k, v in pairs(stock_pre_filter) do pre_filter_sent[i][k] = v end
+end
+
+function sc.update_erosion(i)
+  -- the single place the record filter is set, from the erosion params.
+  -- erosion blends dry and filtered input: dry = 1 - erosion, and the
+  -- selected filter type = erosion. at 0 the stock filter is restored.
+  local e = util.clamp(params:get(i .. "erosion"), 0, 1)
+  local want
+  if e <= 0 then
+    want = stock_pre_filter
+  else
+    local t = erosion_types[params:get(i .. "erosion_type")]
+    want = {
+      dry = 1 - e,
+      lp = t == "lp" and e or 0,
+      hp = t == "hp" and e or 0,
+      bp = t == "bp" and e or 0,
+      br = 0,
+      fc = params:get(i .. "erosion_cutoff"),
+      rq = EROSION_RQ,
+    }
+  end
+  for k, v in pairs(want) do
+    if pre_filter_sent[i][k] ~= v then
+      softcut["pre_filter_" .. k](i, v)
+      pre_filter_sent[i][k] = v
+    end
+  end
+end
+update_erosion = sc.update_erosion
+
+
 local function set_loop_start(i, v)
   v = util.clamp(v, 0, params:get(i .. "loop_end") - .01)
   params:set(i .. "loop_start", v)
@@ -202,12 +244,29 @@ function sc.init()
   -- recording (rec off sets its rec level to 0). 0 disconnects the path.
   -- caution: high cross + feedback levels can build up and clip.
   params:add_separator("cross routing")
-  local function percent(param) return string.format("%d%%", util.round(param:get() * 100)) end
+  -- continuous (no step) so small sends can be set finely; shown as %,
+  -- with a decimal below 10%
+  local function percent(param)
+    local v = param:get() * 100
+    return v < 10 and string.format("%.1f%%", v) or string.format("%d%%", util.round(v))
+  end
   for _, r in ipairs({{1, 2}, {2, 1}}) do
     local src, dst = r[1], r[2]
     local id = "cross_" .. src .. "_" .. dst
-    params:add_control(id, src .. " > " .. dst, controlspec.new(0, 1, "lin", 0.01, 0, ""), percent)
+    params:add_control(id, src .. " > " .. dst, controlspec.new(0, 1, "lin", 0, 0, ""), percent)
     params:set_action(id, function(x) softcut.level_cut_cut(src, dst, util.clamp(x, 0, 1)) end)
+  end
+
+  -- record filters: erosion filters everything a loop records (cross
+  -- routed material and external input), so repeated passes compound
+  params:add_separator("record filters")
+  for i = 1, 2 do
+    params:add_control(i .. "erosion", i .. " erosion", controlspec.new(0, 1, "lin", 0, 0, ""), percent)
+    params:set_action(i .. "erosion", function() sc.update_erosion(i) end)
+    params:add_control(i .. "erosion_cutoff", i .. " rec cutoff", controlspec.new(100, 12000, "exp", 0, 5000, "hz"))
+    params:set_action(i .. "erosion_cutoff", function() sc.update_erosion(i) end)
+    params:add_option(i .. "erosion_type", i .. " rec filter", erosion_types, 1)
+    params:set_action(i .. "erosion_type", function() sc.update_erosion(i) end)
   end
 end
 

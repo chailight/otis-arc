@@ -17,8 +17,9 @@
 --
 --
 --
--- there are three pages of
--- controls, mix, play, and edit.
+-- there are five pages of
+-- controls, mix, play, edit,
+-- route, and filter.
 --
 -- navigate with enc 1.
 -- ALT is key 1.
@@ -57,9 +58,33 @@
 -- ALT + enc2 = skip config
 -- ALT + enc3 = speed config
 --
+-- route ----------
+--
+-- key2 = 1>2 send off
+-- key3 = 2>1 send off
+--
+-- enc2 = send 1>2
+-- enc3 = send 2>1
+-- ALT + enc2 = erosion 2
+-- ALT + enc3 = erosion 1
+--
+-- filter ----------
+--
+-- enc2 = rec cutoff 2
+-- enc3 = rec cutoff 1
+-- ALT + enc2 = rec filter 2
+-- ALT + enc3 = rec filter 1
+--
+-- route + filter are grouped
+-- by path: enc2 / rings 1+2 =
+-- 1>2 and what 2 records,
+-- enc3 / rings 3+4 = 2>1 and
+-- what 1 records.
+--
 -- arc ----------
 --
 -- the arc follows the page.
+-- mix/play/edit:
 -- rings 1+2 = L, rings 3+4 = R
 --
 -- mix: vol L, pan L,
@@ -79,6 +104,11 @@
 -- grid rows 4/8, keys 10-14
 -- = cross routing L>R / R>L
 -- (0, 25, 50, 75, 100%)
+--
+-- route: 1>2 send, erosion 2,
+--        2>1 send, erosion 1
+-- filter: rec filter 2, cutoff 2,
+--         rec filter 1, cutoff 1
 --
 -- hold a grid lfo on button:
 -- ring1 = lfo speed
@@ -129,6 +159,13 @@ local ARC_LFO_DEPTH_TICKS = 10     -- lfo depth: one step per 10 deltas (~0-100 
 local ARC_LFO_SHAPE_TICKS = 64     -- lfo shape: one step per 64 deltas
 local arc_lfo_depth_accum = 0
 local arc_lfo_shape_accum = 0
+-- route and filter pages
+local ARC_SEND_SENS = 1 / 20       -- cross routing send: ~50% per revolution (~5% fine)
+local ARC_EROSION_SENS = 1 / 20    -- erosion: ~50% per revolution (~5% fine)
+local ARC_CUTOFF_SENS = 1 / 10     -- rec cutoff: ~100 Hz -> 12 kHz per revolution (log)
+local ARC_FILTER_TYPE_TICKS = 64   -- rec filter type: one step per 64 deltas
+local arc_filter_type_accum = {0, 0}
+local arc_mapping = nil            -- last arc mapping, to reset counts on change
 
 local sc = include("lib/tlps")
 sc.file_path = "/home/we/dust/audio/tape/otis."
@@ -152,7 +189,8 @@ local skipped_L = false
 local skipped_R = false
 local fine_adjust = false
 
-local pages = {"mix", "play", "edit"}
+local pages = {"mix", "play", "edit", "route", "filter"}
+local page_x = {12, 34, 56, 78, 102} -- page name positions in the header
 local skip_options = {"start", "???", "coco"}
 local skip_pos = {nil, nil}
 local spds = include("lib/spds")
@@ -272,6 +310,10 @@ local lfo_targets = {
   -- appended so existing target indices (and saved psets) don't change
   "cross_1_2",
   "cross_2_1",
+  "1erosion",
+  "2erosion",
+  "1erosion_cutoff",
+  "2erosion_cutoff",
 }
 
 
@@ -352,8 +394,10 @@ function lfo.process()
         params:set(lfo_targets[target], lfo.scale(lfo[i].slope, -1, 1, 0.01, 1))
       elseif target == 21 then --noise
         params:set(lfo_targets[target], lfo.scale(lfo[i].slope, -1, 1, 0, 5))
-      elseif target == 22 or target == 23 then -- cross routing 1>2, 2>1
+      elseif target >= 22 and target <= 25 then -- cross routing 1>2, 2>1, erosion 1, 2
         params:set(lfo_targets[target], util.clamp(lfo.scale(lfo[i].slope, -1, 1, 0.0, 1.0), 0, 1))
+      elseif target == 26 or target == 27 then -- record cutoff 1, 2 (exponential, via the controlspec)
+        params:set_raw(lfo_targets[target], util.clamp(lfo.scale(lfo[i].slope, -1, 1, 0.0, 1.0), 0, 1))
       end
     end
   end
@@ -433,6 +477,55 @@ local function edit_enc(n, d)
 end
 
 
+-- route and filter pages are grouped by path:
+-- enc 2 = the 1 > 2 path (send 1 > 2, then what loop 2 records)
+-- enc 3 = the 2 > 1 path (send 2 > 1, then what loop 1 records)
+local function route_enc(n, d)
+  if alt == 1 then
+    if n == 2 then
+      params:delta("2erosion", d)
+    elseif n == 3 then
+      params:delta("1erosion", d)
+    end
+  else
+    if n == 2 then
+      params:delta("cross_1_2", d)
+    elseif n == 3 then
+      params:delta("cross_2_1", d)
+    end
+  end
+end
+
+
+local function filter_enc(n, d)
+  if alt == 1 then
+    -- filter type: one step per click
+    if n == 2 then
+      params:delta("2erosion_type", d > 0 and 1 or -1)
+    elseif n == 3 then
+      params:delta("1erosion_type", d > 0 and 1 or -1)
+    end
+  else
+    local fd = fine_adjust == true and d * 0.1 or d
+    if n == 2 then
+      params:delta("2erosion_cutoff", fd)
+    elseif n == 3 then
+      params:delta("1erosion_cutoff", fd)
+    end
+  end
+end
+
+
+local function route_key(n, z)
+  -- key 2 / key 3 disconnect a send (e.g. to stop runaway feedback)
+  if n == 2 and z == 1 then
+    params:set("cross_1_2", 0)
+  elseif n == 3 and z == 1 then
+    params:set("cross_2_1", 0)
+  end
+end
+
+
 function enc(n, d)
   -- holding the lfo on/patch grid button will hijack the encoders
   -- if an lfo on/patch button is held store the lfo index in id
@@ -448,7 +541,7 @@ function enc(n, d)
     if alt == 1 then
       fine_adjust = d > 0 and true or false
     else
-      page = util.clamp(page + d, 1, 3)
+      page = util.clamp(page + d, 1, #pages)
       page_time = util.time()
     end
   end
@@ -476,6 +569,10 @@ function enc(n, d)
     play_enc(n, fine_adjust == true and d * 0.01 or d)
   elseif page == 3 then
     edit_enc(n, fine_adjust == true and d * 0.01 or d)
+  elseif page == 4 then
+    route_enc(n, fine_adjust == true and d * 0.01 or d)
+  elseif page == 5 then
+    filter_enc(n, d)
   end
 end
 
@@ -567,6 +664,9 @@ function key(n, z)
   elseif page == 3 then
   -- edit
     edit_key(n, z)
+  elseif page == 4 then
+  -- route
+    route_key(n, z)
   end
 end
 
@@ -846,6 +946,57 @@ local function draw_page_edit()
 end
 
 
+local function pct(v)
+  v = v * 100
+  return v < 10 and string.format("%.1f%%", v) or string.format("%d%%", util.round(v))
+end
+
+
+local function draw_page_route()
+  -- screen drawing for the route page (cross routing + erosion)
+  screen.level(alt == 1 and 3 or 15)
+  screen.move(64, 15)
+  screen.text_center("1 > 2 : " .. pct(params:get("cross_1_2")))
+  screen.move(64, 23)
+  screen.text_center("2 > 1 : " .. pct(params:get("cross_2_1")))
+  screen.level(alt == 1 and 15 or 3)
+  screen.move(64, 31)
+  screen.text_center("erosion 2 : " .. pct(params:get("2erosion")))
+  screen.move(64, 39)
+  screen.text_center("erosion 1 : " .. pct(params:get("1erosion")))
+
+  screen.level(params:get("cross_1_2") > 0 and 15 or 3)
+  screen.move(5, 52)
+  screen.text("1>2 off")
+  screen.level(params:get("cross_2_1") > 0 and 15 or 3)
+  screen.move(122, 52)
+  screen.text_right("2>1 off")
+end
+
+
+local function draw_page_filter()
+  -- screen drawing for the filter page (record filters)
+  local types = {"lp", "hp", "bp"}
+  screen.level(alt == 1 and 3 or 15)
+  screen.move(64, 15)
+  screen.text_center("cutoff 2 : " .. util.round(params:get("2erosion_cutoff")) .. " hz")
+  screen.move(64, 23)
+  screen.text_center("cutoff 1 : " .. util.round(params:get("1erosion_cutoff")) .. " hz")
+  screen.level(alt == 1 and 15 or 3)
+  screen.move(64, 31)
+  screen.text_center("filter 2 : " .. types[params:get("2erosion_type")])
+  screen.move(64, 39)
+  screen.text_center("filter 1 : " .. types[params:get("1erosion_type")])
+
+  -- erosion amounts, for reference (set on the route page)
+  screen.level(3)
+  screen.move(5, 52)
+  screen.text("erosion 2 : " .. pct(params:get("2erosion")))
+  screen.move(122, 52)
+  screen.text_right(pct(params:get("1erosion")) .. " : 1")
+end
+
+
 local function draw_lfo_info()
   screen.clear()
   screen.move(64, 5)
@@ -871,7 +1022,7 @@ function redraw()
   screen.aa(0)
   screen.font_face(25)
   screen.font_size(6)
-  screen.move(30 * page, 5)
+  screen.move(page_x[page], 5)
   -- current page indication
   if util.time() - page_time < .6 then
     screen.level(15)
@@ -904,6 +1055,10 @@ function redraw()
     draw_page_play()
   elseif page == 3 then
     draw_page_edit()
+  elseif page == 4 then
+    draw_page_route()
+  elseif page == 5 then
+    draw_page_filter()
   end
   screen.update()
 end
@@ -1371,11 +1526,63 @@ local function arc_lfo(i, n, d)
 end
 
 
+local function arc_reset_counts()
+  -- clear part-way counts for stepped controls when the mapping changes
+  arc_speed_accum = {0, 0}
+  arc_loop_accum = {0, 0, 0, 0}
+  arc_lfo_depth_accum = 0
+  arc_lfo_shape_accum = 0
+  arc_filter_type_accum = {0, 0}
+end
+
+
+local function arc_route_filter(n, d)
+  -- route / filter pages, grouped by path:
+  -- rings 1 & 2 = the 1 > 2 path, rings 3 & 4 = the 2 > 1 path
+  if page == 4 then
+    if fine_adjust and not a_alt then d = d * 0.1 end
+    if n == 1 then
+      params:delta("cross_1_2", d * ARC_SEND_SENS)
+    elseif n == 2 then
+      params:delta("2erosion", d * ARC_EROSION_SENS)
+    elseif n == 3 then
+      params:delta("cross_2_1", d * ARC_SEND_SENS)
+    elseif n == 4 then
+      params:delta("1erosion", d * ARC_EROSION_SENS)
+    end
+  else
+    -- filter: ring 1 = 2 type, ring 2 = 2 cutoff, ring 3 = 1 type, ring 4 = 1 cutoff
+    local loop = n <= 2 and 2 or 1
+    if n == 1 or n == 3 then
+      local steps
+      steps, arc_filter_type_accum[loop] = arc_step(arc_filter_type_accum[loop], d, ARC_FILTER_TYPE_TICKS)
+      if steps ~= 0 then
+        params:set(loop .. "erosion_type", util.clamp(params:get(loop .. "erosion_type") + steps, 1, 3))
+      end
+    else
+      if fine_adjust and not a_alt then d = d * 0.1 end
+      params:delta(loop .. "erosion_cutoff", d * ARC_CUTOFF_SENS)
+    end
+  end
+end
+
+
 function a.delta(n, d)
-  -- holding a grid lfo on button maps the arc to that lfo
   local held = held_lfo()
+  local mapping = held and ("lfo" .. held) or page
+  if mapping ~= arc_mapping then
+    arc_reset_counts()
+    arc_mapping = mapping
+  end
+
+  -- holding a grid lfo on button maps the arc to that lfo
   if held then
     arc_lfo(held, n, d)
+    return
+  end
+
+  if page == 4 or page == 5 then
+    arc_route_filter(n, d)
     return
   end
 
@@ -1423,6 +1630,12 @@ end
 function a.key(n, z)
   -- hold the arc key for coarse adjustments
   a_alt = z == 1
+end
+
+
+-- if the arc is unplugged with its key held, don't stay stuck in coarse
+arc.remove = function()
+  a_alt = false
 end
 
 
@@ -1530,11 +1743,67 @@ local function draw_arc_lfo(i)
 end
 
 
+local function draw_arc_unipolar(ring, v)
+  -- 0: dim marker at the top. otherwise fill clockwise; any value above 0
+  -- lights at least one led so small sends / erosion are visible
+  v = util.clamp(v, 0, 1)
+  if v <= 0 then
+    a:led(ring, 1, 2)
+    return
+  end
+  local steps = util.clamp(math.ceil(v * 64), 1, 64)
+  for x = 1, steps do
+    a:led(ring, x, x == steps and 15 or 5)
+  end
+end
+
+
+local function draw_arc_cutoff(ring, loop)
+  -- log scale 100 Hz - 12 kHz: dim track with a bright marker
+  local fc = params:get(loop .. "erosion_cutoff")
+  local pos = arc_pos(math.log(fc / 100) / math.log(120), 0, 1)
+  for x = 1, pos do
+    a:led(ring, x, 2)
+  end
+  a:led(ring, pos, 15)
+  if pos > 1 then a:led(ring, pos - 1, 8) end
+  if pos < 64 then a:led(ring, pos + 1, 8) end
+end
+
+
+local function draw_arc_filter_type(ring, loop)
+  -- three segments: lp, hp, bp, the selected one bright
+  local t = params:get(loop .. "erosion_type")
+  for s = 1, 3 do
+    local first = math.floor((s - 1) * 64 / 3) + 1
+    local last = math.floor(s * 64 / 3) - 1
+    for x = first, last do
+      a:led(ring, x, s == t and 15 or 2)
+    end
+  end
+end
+
+
 function arc_redraw()
   a:all(0)
   local held = held_lfo()
   if held then
     draw_arc_lfo(held)
+    a:refresh()
+    return
+  end
+  if page == 4 then
+    draw_arc_unipolar(1, params:get("cross_1_2"))
+    draw_arc_unipolar(2, params:get("2erosion"))
+    draw_arc_unipolar(3, params:get("cross_2_1"))
+    draw_arc_unipolar(4, params:get("1erosion"))
+    a:refresh()
+    return
+  elseif page == 5 then
+    draw_arc_filter_type(1, 2)
+    draw_arc_cutoff(2, 2)
+    draw_arc_filter_type(3, 1)
+    draw_arc_cutoff(4, 1)
     a:refresh()
     return
   end

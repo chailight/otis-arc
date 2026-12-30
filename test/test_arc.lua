@@ -108,17 +108,24 @@ function P:delta(id, d)
     P:set(id, p.value + d)
   end
 end
+function P:set_raw(id, r) set_raw(P.by_id[id], r) end
 function P:bang() for _, p in ipairs(P.list) do if p.kind ~= "trigger" then bang(p) end end end
 
 ---------------------------------------------------------------- hardware / system stubs
 local noop = function() end
 local function sink() return setmetatable({}, {__index = function() return noop end}) end
 -- softcut records the calls the tests check
-local sc_calls = {cut_cut = {}, rec_level = {}}
+local sc_calls = {cut_cut = {}, rec_level = {}, pre = {{}, {}}, pre_count = 0}
 softcut = setmetatable({
   level_cut_cut = function(src, dst, v) sc_calls.cut_cut[src .. ">" .. dst] = v end,
   rec_level = function(i, v) sc_calls.rec_level[i] = v end,
-}, {__index = function() return noop end})
+}, {__index = function(_, k)
+  local tap = k:match("^pre_filter_(.+)$")
+  if tap then
+    return function(i, v) sc_calls.pre[i][tap] = v; sc_calls.pre_count = sc_calls.pre_count + 1 end
+  end
+  return noop
+end})
 audio = sink()
 engine = sink()
 screen = sink()
@@ -149,6 +156,10 @@ function include(path) return dofile(SCRIPT_DIR .. "/" .. path .. ".lua") end
 ---------------------------------------------------------------- load script
 dofile(SCRIPT_DIR .. "/otis.lua")
 init()
+
+local pre_after_init = sc_calls.pre_count
+local pre_init_1 = {}
+for k, v in pairs(sc_calls.pre[1]) do pre_init_1[k] = v end
 
 ---------------------------------------------------------------- test helpers
 local pass, fail = 0, 0
@@ -450,7 +461,7 @@ params:set("1pan", 0); G.key(14, 3, 1); G.key(14, 3, 0)
 check("pan row 3 still sets pan", near(gp("1pan"), 1))
 
 print("cross routing: lfo")
-check("lfo target list has 23 entries (2 appended)", params.by_id["1lfo_target"].max == 23)
+check("lfo target list has 27 entries (cross + erosion appended)", params.by_id["1lfo_target"].max == 27)
 G.key(4, 7, 1)          -- hold lfo 2 on
 G.key(11, 4, 1); G.key(11, 4, 0)
 check("hold lfo + row 4 key patches cross_1_2 (target 22)", gp("2lfo_target") == 22, gp("2lfo_target"))
@@ -487,8 +498,157 @@ check("existing target 1feedback still modulates", near(gp("1feedback"), 0.4))
 params:set("1lfo", 1); params:set("1lfo_target", 1)
 params:set("cross_1_2", 0); params:set("cross_2_1", 0)
 
+print("record filters (erosion)")
+-- sc.init sets the stock filter directly (dry 1, taps 0, fc 1200, rq 5, fc_mod 1)
+check("zero erosion at init sends no filter changes beyond sc.init's stock setup",
+  pre_init_1.dry == 1 and pre_init_1.lp == 0 and pre_init_1.fc == 1200 and pre_init_1.rq == 5 and pre_init_1.fc_mod == 1,
+  tostring(pre_init_1.dry) .. " " .. tostring(pre_init_1.fc))
+check("params:bang at 0 erosion sends nothing extra (only sc.init's 16 calls)", pre_after_init == 16, pre_after_init)
+params:set("2erosion", 0.5)
+local p2 = sc_calls.pre[2]
+check("2 erosion 50% lp: dry .5, lp .5, hp/bp/br 0", near(p2.dry, 0.5) and near(p2.lp, 0.5) and p2.hp == 0 and p2.bp == 0 and p2.br == 0)
+check("cutoff 5000, rq 1.414", near(p2.fc, 5000, 1e-3) and near(p2.rq, 1.414))
+check("loop 1 filter untouched", sc_calls.pre[1].dry == 1 and sc_calls.pre[1].lp == 0 and sc_calls.pre[1].fc == 1200)
+params:set("2erosion_type", 2)
+check("type hp: hp .5, lp 0", near(p2.hp, 0.5) and p2.lp == 0 and p2.bp == 0)
+params:set("2erosion_type", 3)
+check("type bp: bp .5, hp 0", near(p2.bp, 0.5) and p2.hp == 0 and p2.lp == 0)
+local c1 = sc_calls.pre_count
+params:set("2erosion_cutoff", 800)
+check("cutoff change sends only fc", sc_calls.pre_count == c1 + 1 and near(p2.fc, 800, 1e-3), sc_calls.pre_count - c1)
+local c2 = sc_calls.pre_count
+update_erosion(2)
+check("no change = nothing sent", sc_calls.pre_count == c2)
+params:set("2erosion", 0.01)
+check("1% erosion: dry .99, filtered .01 (no jump from 0)", near(p2.dry, 0.99) and near(p2.bp, 0.01))
+params:set("2erosion", 0)
+check("back to 0 restores stock exactly", p2.dry == 1 and p2.lp == 0 and p2.hp == 0 and p2.bp == 0 and p2.br == 0 and p2.fc == 1200 and p2.rq == 5)
+params:set("1erosion", 0.3); params:set("1erosion_type", 1)
+check("1 erosion independent", near(sc_calls.pre[1].lp, 0.3) and p2.dry == 1)
+local before = {gp("cross_1_2"), gp("1feedback"), gp("1vol"), gp("1erosion_cutoff")}
+params:set("1erosion", 0.8)
+check("erosion doesn't change send, feedback, vol or cutoff",
+  gp("cross_1_2") == before[1] and gp("1feedback") == before[2] and gp("1vol") == before[3] and gp("1erosion_cutoff") == before[4])
+check("menu shows erosion as % (80%)", params.by_id["1erosion"].formatter(params.by_id["1erosion"]) == "80%")
+params:set("cross_1_2", 0.025)
+check("small send shows a decimal (2.5%)", params.by_id["cross_1_2"].formatter(params.by_id["cross_1_2"]) == "2.5%",
+  params.by_id["cross_1_2"].formatter(params.by_id["cross_1_2"]))
+check("defaults: cutoff 5000, type lp", near(params.by_id["2erosion_cutoff"].cs.default, 5000) and params.by_id["2erosion_type"].max == 3)
+params:set("1erosion", 0); params:set("cross_1_2", 0); params:set("2erosion_cutoff", 5000); params:set("2erosion_type", 1)
+
+print("pages")
+goto_page(1); enc(1, 10)
+check("enc 1 reaches page 5 and stops", (function() params:set("2erosion_cutoff", 5000); enc(2, 1); return gp("2erosion_cutoff") > 5000 end)())
+goto_page(4)
+key(1, 1); enc(1, -1); key(1, 0)  -- coarse
+enc(2, 10); enc(3, 5)
+check("route: enc 2 = send 1>2 (10 clicks = 10%)", near(gp("cross_1_2"), 0.10), gp("cross_1_2"))
+check("route: enc 3 = send 2>1", near(gp("cross_2_1"), 0.05), gp("cross_2_1"))
+key(1, 1); enc(2, 20); enc(3, 30); key(1, 0)
+check("route: alt + enc 2 = erosion 2", near(gp("2erosion"), 0.20), gp("2erosion"))
+check("route: alt + enc 3 = erosion 1", near(gp("1erosion"), 0.30), gp("1erosion"))
+key(2, 1); key(2, 0)
+check("route: key 2 turns send 1>2 off", gp("cross_1_2") == 0)
+check("route: key 3 leaves 2>1", near(gp("cross_2_1"), 0.05))
+key(3, 1); key(3, 0)
+check("route: key 3 turns send 2>1 off", gp("cross_2_1") == 0)
+G.key(1, 8, 0)
+goto_page(5)
+params:set("1erosion_cutoff", 5000); params:set("2erosion_cutoff", 5000)
+enc(2, 1)
+check("filter: enc 2 = cutoff 2", gp("2erosion_cutoff") > 5000 and near(gp("1erosion_cutoff"), 5000, 1e-3))
+enc(3, -1)
+check("filter: enc 3 = cutoff 1", gp("1erosion_cutoff") < 5000)
+key(1, 1); enc(2, 1); enc(3, 3); key(1, 0)
+check("filter: alt + enc 2 = rec filter 2 (one step)", gp("2erosion_type") == 2, gp("2erosion_type"))
+check("filter: alt + enc 3 = rec filter 1 (one step per click, stops at bp)", gp("1erosion_type") == 2, gp("1erosion_type"))
+params:set("1erosion_type", 1); params:set("2erosion_type", 1)
+
+print("arc: route + filter")
+goto_page(4)
+params:set("cross_1_2", 0); params:set("cross_2_1", 0); params:set("1erosion", 0); params:set("2erosion", 0)
+turn(1, 1, 1024, 0.01)
+check("ring 1 = send 1>2, ~50% per turn", near(gp("cross_1_2"), 0.512, 0.01), gp("cross_1_2"))
+turn(2, 1, 100, 0.01)
+check("ring 2 = erosion 2", gp("2erosion") > 0 and gp("1erosion") == 0)
+turn(3, 1, 100, 0.01)
+check("ring 3 = send 2>1", gp("cross_2_1") > 0)
+turn(4, 1, 100, 0.01)
+check("ring 4 = erosion 1", gp("1erosion") > 0)
+key(1, 1); enc(1, 1); key(1, 0)  -- fine (k1 + enc1 on norns, as on every page)
+check("k1 + enc 1 still sets fine on the route page (page unchanged)", (function() params:set("cross_2_1", 0); turn(3, 1, 100, 0.01); return near(gp("cross_2_1"), 0.005, 1e-6) end)(), gp("cross_2_1"))
+A.key(1, 1); params:set("cross_2_1", 0); turn(3, 1, 100, 0.01)
+check("arc key = coarse on route page (100 deltas = 5%)", near(gp("cross_2_1"), 0.05, 1e-6), gp("cross_2_1"))
+arc.remove()
+params:set("cross_2_1", 0); turn(3, 1, 100, 0.01)
+check("arc unplugged while key held: back to fine", near(gp("cross_2_1"), 0.005, 1e-6), gp("cross_2_1"))
+key(1, 1); enc(1, -1); key(1, 0)  -- coarse
+goto_page(5)
+params:set("2erosion_cutoff", 100)
+turn(2, 1, 1024, 0.01)
+check("filter ring 2 = cutoff 2, 100 Hz -> 12 kHz in one turn", near(gp("2erosion_cutoff"), 12000, 1), gp("2erosion_cutoff"))
+params:set("2erosion_cutoff", 1000); turn(2, 1, 50, 0.01)
+check("cutoff moves on a log scale (50 deltas from 1 kHz ~ x1.27)", near(gp("2erosion_cutoff") / 1000, 120 ^ (50 * 0.1 * 0.01), 0.01), gp("2erosion_cutoff"))
+turn(1, 1, 63, 0.01)
+check("ring 1: 63 deltas don't change rec filter 2", gp("2erosion_type") == 1)
+turn(1, 1, 1, 0.01)
+check("ring 1: 64th delta = hp", gp("2erosion_type") == 2)
+turn(1, 1, 1000, 0.01)
+check("rec filter stops at bp (no wrap)", gp("2erosion_type") == 3)
+turn(1, -1, 1000, 0.01)
+check("rec filter stops at lp", gp("2erosion_type") == 1)
+turn(3, 1, 64, 0.01)
+check("ring 3 = rec filter 1", gp("1erosion_type") == 2 and gp("2erosion_type") == 1)
+params:set("1erosion_cutoff", 5000); turn(4, -1, 10, 0.01)
+check("ring 4 = cutoff 1", gp("1erosion_cutoff") < 5000)
+turn(1, 1, 40, 0.01)
+goto_page(4); turn(4, 1, 1, 0.01); goto_page(5)
+turn(1, 1, 30, 0.01)
+check("changing mapping clears part-way filter type count", gp("2erosion_type") == 1, gp("2erosion_type"))
+params:set("1erosion_type", 1)
+
+print("arc: route + filter leds")
+goto_page(4)
+params:set("cross_1_2", 0); params:set("2erosion", 0.001); params:set("cross_2_1", 0.5); params:set("1erosion", 1)
+arc_redraw()
+check("0: dim marker only", leds[1][1] == 2 and leds[1][2] == nil)
+check("tiny value: one bright led", leds[2][1] == 15 and leds[2][2] == nil)
+check("50%: fills to led 32", leds[3][32] == 15 and leds[3][33] == nil)
+check("100%: full ring", leds[4][64] == 15)
+G.key(13, 4, 1); G.key(13, 4, 0); arc_redraw()
+check("grid change shows on arc (75% -> led 48)", leds[1][48] == 15, tostring(leds[1][48]))
+goto_page(5)
+params:set("2erosion_type", 2); params:set("2erosion_cutoff", 100)
+params:set("1erosion_type", 3); params:set("1erosion_cutoff", 12000)
+arc_redraw()
+check("filter type segments: hp bright, lp dim", leds[1][30] == 15 and leds[1][10] == 2)
+check("cutoff 100 Hz at led 1", leds[2][1] == 15)
+check("cutoff 12 kHz at led 64", leds[4][64] == 15)
+params:set("1erosion_cutoff", 1200); arc_redraw()
+check("cutoff 1.2 kHz at led 34 (log)", leds[4][34] == 15 and leds[4][33] == 8, tostring(leds[4][34]))
+check("bp segment bright", leds[3][55] == 15)
+params:set("2erosion_type", 1); params:set("1erosion_type", 1)
+params:set("1erosion_cutoff", 5000); params:set("2erosion_cutoff", 5000)
+params:set("cross_1_2", 0); params:set("cross_2_1", 0); params:set("1erosion", 0); params:set("2erosion", 0)
+
+print("lfo: erosion + cutoff targets")
+for i = 1, 4 do params:set(i .. "lfo", 1) end
+params:set("1lfo", 2)
+local function modt(target, id, slope) params:set("1lfo_target", target); lfo[1].slope = slope; lfo.process(); return gp(id) end
+check("target 24 = 1erosion (slope 0 -> 50%)", near(modt(24, "1erosion", 0), 0.5))
+check("target 25 = 2erosion (slope -1 -> 0)", near(modt(25, "2erosion", -1), 0))
+check("erosion lfo reaches the filter", near(sc_calls.pre[1].dry, 0.5))
+check("target 26 = 1 cutoff (slope -1 -> 100 Hz)", near(modt(26, "1erosion_cutoff", -1), 100, 1e-3))
+check("cutoff lfo slope 1 -> 12 kHz", near(modt(26, "1erosion_cutoff", 1), 12000, 1e-2))
+check("cutoff lfo slope 0 -> ~1095 Hz (log midpoint)", near(modt(26, "1erosion_cutoff", 0), math.sqrt(100 * 12000), 1), gp("1erosion_cutoff"))
+check("target 27 = 2 cutoff", near(modt(27, "2erosion_cutoff", 1), 12000, 1e-2))
+check("existing cross target still works", near(modt(22, "cross_1_2", 1), 1))
+params:set("1lfo", 1); params:set("1lfo_target", 1)
+params:set("1erosion", 0); params:set("2erosion", 0); params:set("cross_1_2", 0)
+params:set("1erosion_cutoff", 5000); params:set("2erosion_cutoff", 5000)
+
 print("screen redraw on every page")
-for p = 1, 3 do
+for p = 1, 5 do
   goto_page(p)
   for _, held in ipairs({0, 1}) do
     A.key(1, held)

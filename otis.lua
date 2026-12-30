@@ -954,46 +954,53 @@ end
 
 local function draw_page_route()
   -- screen drawing for the route page (cross routing + erosion)
+  -- each send is shown with the erosion of the loop it records into
+  -- bright lines: enc 2 / enc 3, dim lines: ALT + enc 2 / enc 3
   screen.level(alt == 1 and 3 or 15)
   screen.move(64, 15)
   screen.text_center("1 > 2 : " .. pct(params:get("cross_1_2")))
+  screen.level(alt == 1 and 15 or 3)
   screen.move(64, 23)
+  screen.text_center("erosion 2 : " .. pct(params:get("2erosion")))
+  screen.level(alt == 1 and 3 or 15)
+  screen.move(64, 31)
   screen.text_center("2 > 1 : " .. pct(params:get("cross_2_1")))
   screen.level(alt == 1 and 15 or 3)
-  screen.move(64, 31)
-  screen.text_center("erosion 2 : " .. pct(params:get("2erosion")))
   screen.move(64, 39)
   screen.text_center("erosion 1 : " .. pct(params:get("1erosion")))
 
+  -- key 2 / key 3 set a send to 0 (e.g. to stop runaway feedback),
+  -- lit while that send is above 0
   screen.level(params:get("cross_1_2") > 0 and 15 or 3)
   screen.move(5, 52)
-  screen.text("1>2 off")
+  screen.text("kill 1>2")
   screen.level(params:get("cross_2_1") > 0 and 15 or 3)
   screen.move(122, 52)
-  screen.text_right("2>1 off")
+  screen.text_right("kill 2>1")
 end
 
 
 local function draw_page_filter()
   -- screen drawing for the filter page (record filters)
+  -- bright lines: enc 3 / enc 2, dim lines: ALT + enc 3 / enc 2
   local types = {"lp", "hp", "bp"}
   screen.level(alt == 1 and 3 or 15)
   screen.move(64, 15)
-  screen.text_center("cutoff 2 : " .. util.round(params:get("2erosion_cutoff")) .. " hz")
-  screen.move(64, 23)
   screen.text_center("cutoff 1 : " .. util.round(params:get("1erosion_cutoff")) .. " hz")
+  screen.move(64, 23)
+  screen.text_center("cutoff 2 : " .. util.round(params:get("2erosion_cutoff")) .. " hz")
   screen.level(alt == 1 and 15 or 3)
   screen.move(64, 31)
-  screen.text_center("filter 2 : " .. types[params:get("2erosion_type")])
-  screen.move(64, 39)
   screen.text_center("filter 1 : " .. types[params:get("1erosion_type")])
+  screen.move(64, 39)
+  screen.text_center("filter 2 : " .. types[params:get("2erosion_type")])
 
   -- erosion amounts, for reference (set on the route page)
   screen.level(3)
   screen.move(5, 52)
-  screen.text("erosion 2 : " .. pct(params:get("2erosion")))
+  screen.text("erosion 1 : " .. pct(params:get("1erosion")))
   screen.move(122, 52)
-  screen.text_right(pct(params:get("1erosion")) .. " : 1")
+  screen.text_right("erosion 2 : " .. pct(params:get("2erosion")))
 end
 
 

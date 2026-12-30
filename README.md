@@ -66,8 +66,8 @@ _nb: turning rec L/R off will hold the buffer, allowing use as a looper._
 
 ### _route_
 
-* key 2 = turn send 1 > 2 off
-* key 3 = turn send 2 > 1 off
+* key 2 = kill send 1 > 2 (set it to 0)
+* key 3 = kill send 2 > 1 (set it to 0)
 
 * enc 2 = send 1 > 2
 * enc 3 = send 2 > 1

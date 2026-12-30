@@ -128,7 +128,23 @@ softcut = setmetatable({
 end})
 audio = sink()
 engine = sink()
-screen = sink()
+-- screen records text with its position, so screen layout can be checked
+local screen_text, sx, sy = {}, 0, 0
+screen = setmetatable({
+  clear = function() screen_text = {} end,
+  move = function(x, y) sx, sy = x, y end,
+  text = function(s) table.insert(screen_text, {x = sx, y = sy, align = "left", s = s}) end,
+  text_center = function(s) table.insert(screen_text, {x = sx, y = sy, align = "center", s = s}) end,
+  text_right = function(s) table.insert(screen_text, {x = sx, y = sy, align = "right", s = s}) end,
+}, {__index = function() return noop end})
+local function screen_lines()
+  -- text drawn below the header, in drawing order
+  local out = {}
+  for _, t in ipairs(screen_text) do
+    if t.y > 5 then table.insert(out, t) end
+  end
+  return out
+end
 os.execute = noop
 clock = {run = noop, sleep = noop}
 poll = {set = function() return {start = noop} end}
@@ -646,6 +662,31 @@ check("existing cross target still works", near(modt(22, "cross_1_2", 1), 1))
 params:set("1lfo", 1); params:set("1lfo_target", 1)
 params:set("1erosion", 0); params:set("2erosion", 0); params:set("cross_1_2", 0)
 params:set("1erosion_cutoff", 5000); params:set("2erosion_cutoff", 5000)
+
+print("route + filter screen layout")
+goto_page(4)
+params:set("cross_1_2", 0.5); params:set("2erosion", 0.2); params:set("cross_2_1", 0); params:set("1erosion", 0.05)
+redraw()
+local L = screen_lines()
+check("route line 1: 1 > 2", L[1] and L[1].s == "1 > 2 : 50%" and L[1].y == 15, L[1] and L[1].s)
+check("route line 2: erosion 2 under 1 > 2", L[2] and L[2].s == "erosion 2 : 20%" and L[2].y == 23, L[2] and L[2].s)
+check("route line 3: 2 > 1", L[3] and L[3].s == "2 > 1 : 0.0%" and L[3].y == 31, L[3] and L[3].s)
+check("route line 4: erosion 1", L[4] and L[4].s == "erosion 1 : 5.0%" and L[4].y == 39, L[4] and L[4].s)
+check("route bottom: kill 1>2 left, kill 2>1 right",
+  L[5] and L[5].s == "kill 1>2" and L[5].align == "left" and L[6] and L[6].s == "kill 2>1" and L[6].align == "right")
+goto_page(5)
+params:set("1erosion_cutoff", 1000); params:set("2erosion_cutoff", 5000)
+params:set("1erosion_type", 2); params:set("2erosion_type", 3)
+redraw()
+L = screen_lines()
+check("filter line 1: cutoff 1", L[1] and L[1].s == "cutoff 1 : 1000 hz", L[1] and L[1].s)
+check("filter line 2: cutoff 2", L[2] and L[2].s == "cutoff 2 : 5000 hz", L[2] and L[2].s)
+check("filter line 3: filter 1", L[3] and L[3].s == "filter 1 : hp", L[3] and L[3].s)
+check("filter line 4: filter 2", L[4] and L[4].s == "filter 2 : bp", L[4] and L[4].s)
+check("filter bottom: erosion 1 left", L[5] and L[5].s == "erosion 1 : 5.0%" and L[5].align == "left", L[5] and L[5].s)
+check("filter bottom: erosion 2 right, same label format", L[6] and L[6].s == "erosion 2 : 20%" and L[6].align == "right", L[6] and L[6].s)
+params:set("cross_1_2", 0); params:set("2erosion", 0); params:set("1erosion", 0)
+params:set("1erosion_cutoff", 5000); params:set("1erosion_type", 1); params:set("2erosion_type", 1)
 
 print("screen redraw on every page")
 for p = 1, 5 do

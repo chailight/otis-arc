@@ -70,16 +70,19 @@
 --
 -- filter ----------
 --
--- enc2 = rec cutoff 2
--- enc3 = rec cutoff 1
--- ALT + enc2 = rec filter 2
--- ALT + enc3 = rec filter 1
+-- enc2 = rec cutoff 1
+-- enc3 = rec cutoff 2
+-- ALT + enc2 = rec filter 1
+-- ALT + enc3 = rec filter 2
 --
--- route + filter are grouped
--- by path: enc2 / rings 1+2 =
--- 1>2 and what 2 records,
--- enc3 / rings 3+4 = 2>1 and
--- what 1 records.
+-- route is grouped by path:
+-- enc2 = 1>2 and erosion 2,
+-- enc3 = 2>1 and erosion 1.
+-- filter encoders follow the
+-- loop number. arc rings on
+-- route + filter are by path:
+-- rings 1+2 = what 2 records,
+-- rings 3+4 = what 1 records.
 --
 -- arc ----------
 --
@@ -477,9 +480,10 @@ local function edit_enc(n, d)
 end
 
 
--- route and filter pages are grouped by path:
--- enc 2 = the 1 > 2 path (send 1 > 2, then what loop 2 records)
--- enc 3 = the 2 > 1 path (send 2 > 1, then what loop 1 records)
+-- route page encoders are grouped by path:
+-- enc 2 = the 1 > 2 path (send 1 > 2, then erosion of loop 2)
+-- enc 3 = the 2 > 1 path (send 2 > 1, then erosion of loop 1)
+-- filter page encoders follow the screen: enc 2 = loop 1, enc 3 = loop 2
 local function route_enc(n, d)
   if alt == 1 then
     if n == 2 then
@@ -501,16 +505,16 @@ local function filter_enc(n, d)
   if alt == 1 then
     -- filter type: one step per click
     if n == 2 then
-      params:delta("2erosion_type", d > 0 and 1 or -1)
-    elseif n == 3 then
       params:delta("1erosion_type", d > 0 and 1 or -1)
+    elseif n == 3 then
+      params:delta("2erosion_type", d > 0 and 1 or -1)
     end
   else
     local fd = fine_adjust == true and d * 0.1 or d
     if n == 2 then
-      params:delta("2erosion_cutoff", fd)
-    elseif n == 3 then
       params:delta("1erosion_cutoff", fd)
+    elseif n == 3 then
+      params:delta("2erosion_cutoff", fd)
     end
   end
 end

@@ -76,12 +76,12 @@ _nb: turning rec L/R off will hold the buffer, allowing use as a looper._
 
 ### _filter_
 
-* enc 2 = rec cutoff 2
-* enc 3 = rec cutoff 1
-* ALT + enc 2 = rec filter 2 (lp, hp, bp)
-* ALT + enc 3 = rec filter 1 (lp, hp, bp)
+* enc 2 = rec cutoff 1
+* enc 3 = rec cutoff 2
+* ALT + enc 2 = rec filter 1 (lp, hp, bp)
+* ALT + enc 3 = rec filter 2 (lp, hp, bp)
 
-_nb: route and filter are grouped by path rather than by loop: enc 2 is the 1 > 2 send and the filtering of what loop 2 records, enc 3 is the 2 > 1 send and the filtering of what loop 1 records. see [cross routing](#cross-routing) and [record filters](#record-filters)._
+_nb: the route encoders are grouped by path rather than by loop: enc 2 is the 1 > 2 send and the erosion of loop 2, enc 3 is the 2 > 1 send and the erosion of loop 1. the filter encoders follow the screen (enc 2 = loop 1, enc 3 = loop 2). on the arc, both route and filter are grouped by path (rings 1 + 2 = what loop 2 records, rings 3 + 4 = what loop 1 records). see [cross routing](#cross-routing) and [record filters](#record-filters)._
 
 _nb: on all pages, alt + enc 1 toggles between fine and coarse parameter adjustments. turn enc 1 right for fine, left for coarse._
 ---
